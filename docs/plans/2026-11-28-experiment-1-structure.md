@@ -68,3 +68,11 @@ Headless Godot runs follow the machine limit: at most 2 at the same time, and on
 The cell size across the sheet (`cell_width`) is constant, but the cell size along the sheet (`cell_length`) is not.
 After a pass, the row count is the new length divided by `cell_width`, rounded, so `cell_length` stays near `cell_width` but differs from it by the rounding.
 When rows have different thicknesses, the resample scales thickness by the rounding error so that the volume stays exact.
+
+## Correction (2026-11-28, step 3)
+
+The main drying signal is a cracked, ragged edge, not layers in the cross-section.
+Edges dry faster, so they crack first, and that is the warning to finish the sheet while folds in the center still bond.
+`SheetModel.CRACK_MOISTURE` sets the stage, and a headless check keeps it before the center reaches `BOND_MOISTURE`.
+The step 3 manual check is therefore the drying sequence from fresh dough (`--dry-seconds`), not the laminated cross-section.
+The laminated seam stays in the shader, but it is not a signal that experiment 1 tests.
