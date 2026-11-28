@@ -1,0 +1,116 @@
+shader_type spatial;
+
+// Fresh pasta dough. The state texture comes from SheetVisual.build_state_image:
+// R is moisture (1 fresh, 0 dry), G is 1 where a fold did not bond.
+// No source_color hint on the state: its values are data, not colors.
+uniform sampler2D state : filter_linear, repeat_disable;
+uniform float white_pattern_moisture = 0.8;
+// Egg dough yellow.
+uniform vec3 dough_color : source_color = vec3(0.95, 0.85, 0.45);
+uniform vec3 flour_color : source_color = vec3(0.97, 0.96, 0.9);
+// Noise cells per meter. The flour film is a translucent haze in streaks along
+// the rolling direction (Z), so it is finer across the sheet than along it.
+uniform float grain_scale = 1400.0;
+uniform float streak_across = 260.0;
+uniform float streak_along = 45.0;
+uniform float powder_scale = 2200.0;
+// Flour film opacity at the threshold and when fully dry. It never hides the dough.
+uniform float film_min = 0.25;
+uniform float film_max = 0.65;
+// Edge cracking. Below crack_moisture the outline frays and splits inward.
+uniform float crack_moisture = 0.75;
+// Sheet size in meters (X across, Z along), set by SheetMesh on each rebuild.
+uniform vec2 sheet_size = vec2(0.08, 0.12);
+// Moisture drop below crack_moisture at which cracking reaches full depth.
+uniform float crack_range = 0.25;
+// How far the deepest split reaches into the sheet, in meters.
+uniform float crack_depth = 0.006;
+// Notches per meter along the edge: a fine ragged fray with a few narrow splits.
+uniform float split_frequency = 250.0;
+uniform float fray_frequency = 1500.0;
+
+varying vec3 local_position;
+
+float hash(vec2 p) {
+	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float value_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash(i);
+	float b = hash(i + vec2(1.0, 0.0));
+	float c = hash(i + vec2(0.0, 1.0));
+	float d = hash(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm(vec2 p) {
+	float total = 0.0;
+	float amplitude = 0.5;
+	for (int octave = 0; octave < 4; octave++) {
+		total += amplitude * value_noise(p);
+		p *= 2.03;
+		amplitude *= 0.5;
+	}
+	return total;
+}
+
+void vertex() {
+	local_position = VERTEX;
+}
+
+void fragment() {
+	vec2 cell_state = texture(state, UV).rg;
+	float moisture = cell_state.r;
+	float laminated = cell_state.g;
+
+	// Distance to the nearest edge, and the position along that edge, in meters.
+	vec2 from_edge = min(UV, 1.0 - UV) * sheet_size;
+	float edge_distance = min(from_edge.x, from_edge.y);
+	float along_edge = from_edge.x < from_edge.y ? UV.y * sheet_size.y : UV.x * sheet_size.x;
+	// 0 above crack_moisture, 1 when fully dry. Edge cells dry first, so the cut
+	// starts there and reaches further in as the sheet keeps drying.
+	float cracking = clamp((crack_moisture - moisture) / crack_range, 0.0, 1.0);
+	float split = pow(value_noise(vec2(along_edge * split_frequency, 0.5)), 6.0);
+	float fray = value_noise(vec2(along_edge * fray_frequency, 3.5));
+	float torn = cracking * crack_depth * (0.25 * fray + split);
+	// A cracked edge has no clean wall left, and a wall piece under a torn top
+	// would stand alone, so walls drop out wherever cracking has started.
+	bool wall = UV2.x > 0.5;
+	if (cracking > 0.0 && (wall || torn > edge_distance)) {
+		discard;
+	}
+	// Walls stand vertically, so their noise uses the height instead of one flat axis.
+	vec2 surface = UV2.x > 0.5
+		? vec2(local_position.x + local_position.z, local_position.y)
+		: local_position.xz;
+
+	// 0 above the white-pattern threshold, 1 when fully dry.
+	float dryness = clamp((white_pattern_moisture - moisture) / white_pattern_moisture, 0.0, 1.0);
+	// Streaks start at the highest noise values and spread as the dough dries.
+	// The wide smoothstep keeps their edges soft, like a dusting rather than a stain.
+	float streak = fbm(vec2(surface.x * streak_across, surface.y * streak_along));
+	// fbm stays roughly in 0.2..0.8, so starting at 0.65 shows the first streaks just
+	// below the threshold, before folds stop bonding.
+	float edge = 0.65 - dryness * 0.9;
+	float coverage = smoothstep(edge - 0.1, edge + 0.3, streak) * step(0.001, dryness);
+	float powder = fbm(surface * powder_scale);
+	float film = coverage * mix(film_min, film_max, dryness) * (0.6 + 0.8 * powder);
+
+	float grain = fbm(surface * grain_scale);
+	vec3 dough = dough_color * (0.94 + 0.12 * grain);
+	vec3 color = mix(dough, flour_color, clamp(film, 0.0, 1.0));
+	float roughness = mix(0.5 + 0.1 * grain, 0.95, max(film, dryness * 0.6));
+
+	// A laminated wall shows the seam between the two layers that did not bond.
+	if (UV2.x > 0.5 && laminated > 0.5) {
+		float seam = 1.0 - smoothstep(0.0, 0.1, abs(UV2.y - 0.5));
+		color *= 1.0 - 0.55 * seam;
+	}
+
+	ALBEDO = color;
+	ROUGHNESS = roughness;
+	SPECULAR = 0.35;
+}
