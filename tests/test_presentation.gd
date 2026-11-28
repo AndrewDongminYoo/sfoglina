@@ -29,23 +29,36 @@ func _state_image_mirrors_model() -> void:
 
 
 func _triangles_face_their_normals() -> void:
-	var arrays := SheetVisual.build_mesh_arrays(_sheet())
+	var flat := SagGrid.new(_sheet())
+	_expect_facing(SheetVisual.build_mesh_arrays(flat), "flat sheet")
+	var lifted := SagGrid.new(SheetModel.create(16, 24, CELL, THICKNESS, 1.0))
+	lifted.lift_edge(0.03, 120)
+	_expect_facing(SheetVisual.build_mesh_arrays(lifted), "lifted sheet")
+
+
+func _expect_facing(arrays: Array, label: String) -> void:
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
-	expect(vertices.size() % 3 == 0 and vertices.size() > 0, "mesh is a triangle list")
+	expect(vertices.size() % 3 == 0 and vertices.size() > 0, "%s: mesh is a triangle list" % label)
 	var facing := true
+	var down_faces := 0
 	for start in range(0, vertices.size(), 3):
 		var a := vertices[start]
 		var b := vertices[start + 1]
 		var c := vertices[start + 2]
+		var average := normals[start] + normals[start + 1] + normals[start + 2]
 		# Godot front faces are clockwise: (c - a) x (b - a) points out of the front.
-		if (c - a).cross(b - a).dot(normals[start]) <= 0.0:
+		if (c - a).cross(b - a).dot(average) <= 0.0:
 			facing = false
-	expect(facing, "every triangle is front-facing toward its normal")
+		if average.y < -0.5:
+			down_faces += 1
+	expect(facing, "%s: every triangle is front-facing toward its normals" % label)
+	expect(down_faces > 0, "%s: the bottom face is built" % label)
 
 
 func _walls_are_marked_and_reach_the_top() -> void:
-	var arrays := SheetVisual.build_mesh_arrays(_sheet())
+	var grid := SagGrid.new(_sheet())
+	var arrays := SheetVisual.build_mesh_arrays(grid)
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var uv2s: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
 	var wall_vertices := 0
@@ -59,8 +72,8 @@ func _walls_are_marked_and_reach_the_top() -> void:
 				wall_fraction_ok = false
 		else:
 			top_height = maxf(top_height, vertices[i].y)
-	# 4 columns x 2 ends + 6 rows x 2 sides = 20 walls, 6 vertices each.
-	expect(wall_vertices == 20 * 6, "every edge cell has a wall")
+	var segments := (grid.columns - 1) * 2 + (grid.rows - 1) * 2
+	expect(wall_vertices == segments * 6, "every outline segment has a wall")
 	expect(wall_fraction_ok, "wall UV2.y is the height fraction")
 	expect(absf(top_height - THICKNESS) <= 1e-6, "the top face is at the sheet thickness")
 

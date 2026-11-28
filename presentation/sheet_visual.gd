@@ -1,15 +1,16 @@
 class_name SheetVisual
 extends RefCounted
 
-## Pure builders from SheetModel to render data. They do not touch the scene tree,
-## so tests can check them headless. SheetMesh applies their output.
+## Pure builders from SheetModel and SagGrid to render data. They do not touch the
+## scene tree, so tests can check them headless. SheetMesh applies their output.
 ##
-## The sheet lies on the XZ plane, centered on the origin: X goes across the width,
-## Z goes along the length, and Y is the thickness. The bottom face is not built,
-## because the sheet lies on the bench.
+## SagGrid nodes are the bottom surface of the sheet. The top surface is each node
+## moved along its normal by the local thickness. Walls join the two along the
+## outline. At rest the sheet lies on the XZ plane, centered on the origin: X goes
+## across the width, Z goes along the length, and Y is up.
 ##
 ## UV maps the sheet to the state image. UV2.x is 1 on the edge walls and 0 on the
-## top face. UV2.y is the height fraction on a wall (0 at the bench, 1 at the top).
+## top and bottom faces. UV2.y is the height fraction on a wall (0 bottom, 1 top).
 
 
 ## One pixel per cell. R is moisture, G is 1 for a laminated cell.
@@ -22,77 +23,76 @@ static func build_state_image(sheet: SheetModel) -> Image:
 	return image
 
 
-static func build_mesh_arrays(sheet: SheetModel) -> Array:
-	var vertices := PackedVector3Array()
-	var normals := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var uv2s := PackedVector2Array()
-	var columns := sheet.width_cells
-	var rows := sheet.length_cells
+static func build_mesh_arrays(grid: SagGrid) -> Array:
+	var out := {
+		"vertices": PackedVector3Array(),
+		"normals": PackedVector3Array(),
+		"uvs": PackedVector2Array(),
+		"uv2s": PackedVector2Array(),
+	}
+	var count := grid.position.size()
+	var bottom := grid.position
+	var top := PackedVector3Array()
+	var up := PackedVector3Array()
+	var uv := PackedVector2Array()
+	top.resize(count)
+	up.resize(count)
+	uv.resize(count)
+	for row in grid.rows:
+		for column in grid.columns:
+			var i := grid.index(row, column)
+			up[i] = _surface_normal(grid, row, column)
+			top[i] = bottom[i] + up[i] * grid.thickness_at(i)
+			uv[i] = grid.uv_at(i)
 
-	for row in rows:
-		for column in columns:
-			var a := _corner(sheet, row, column)
-			var b := _corner(sheet, row, column + 1)
-			var c := _corner(sheet, row + 1, column)
-			var d := _corner(sheet, row + 1, column + 1)
-			for triangle in [[a, b, c], [b, d, c]]:
-				_add_triangle(sheet, triangle, Vector3.UP, false, vertices, normals, uvs, uv2s)
+	for row in grid.rows - 1:
+		for column in grid.columns - 1:
+			var quad := [
+				grid.index(row, column),
+				grid.index(row, column + 1),
+				grid.index(row + 1, column),
+				grid.index(row + 1, column + 1),
+			]
+			for corners in [[quad[0], quad[1], quad[2]], [quad[1], quad[3], quad[2]]]:
+				var facing: Vector3 = up[corners[0]] + up[corners[1]] + up[corners[2]]
+				_add_triangle(
+					out,
+					[top[corners[0]], top[corners[1]], top[corners[2]]],
+					[up[corners[0]], up[corners[1]], up[corners[2]]],
+					[uv[corners[0]], uv[corners[1]], uv[corners[2]]],
+					[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					facing
+				)
+				_add_triangle(
+					out,
+					[bottom[corners[0]], bottom[corners[1]], bottom[corners[2]]],
+					[-up[corners[0]], -up[corners[1]], -up[corners[2]]],
+					[uv[corners[0]], uv[corners[1]], uv[corners[2]]],
+					[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					-facing
+				)
 
-	for column in columns:
-		_add_wall(
-			sheet,
-			_corner(sheet, 0, column),
-			_corner(sheet, 0, column + 1),
-			Vector3.FORWARD,
-			vertices,
-			normals,
-			uvs,
-			uv2s
-		)
-		_add_wall(
-			sheet,
-			_corner(sheet, rows, column),
-			_corner(sheet, rows, column + 1),
-			Vector3.BACK,
-			vertices,
-			normals,
-			uvs,
-			uv2s
-		)
-	for row in rows:
-		_add_wall(
-			sheet,
-			_corner(sheet, row, 0),
-			_corner(sheet, row + 1, 0),
-			Vector3.LEFT,
-			vertices,
-			normals,
-			uvs,
-			uv2s
-		)
-		_add_wall(
-			sheet,
-			_corner(sheet, row, columns),
-			_corner(sheet, row + 1, columns),
-			Vector3.RIGHT,
-			vertices,
-			normals,
-			uvs,
-			uv2s
-		)
+	# Each wall segment: two outline nodes and the two nodes just inside them.
+	var last_row := grid.rows - 1
+	var last_column := grid.columns - 1
+	for column in last_column:
+		_add_wall(out, grid, top, bottom, uv, [0, column], [0, column + 1], [1, 0])
+		_add_wall(out, grid, top, bottom, uv, [last_row, column], [last_row, column + 1], [-1, 0])
+	for row in last_row:
+		_add_wall(out, grid, top, bottom, uv, [row, 0], [row + 1, 0], [0, 1])
+		_add_wall(out, grid, top, bottom, uv, [row, last_column], [row + 1, last_column], [0, -1])
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = vertices
-	arrays[Mesh.ARRAY_NORMAL] = normals
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+	arrays[Mesh.ARRAY_VERTEX] = out["vertices"]
+	arrays[Mesh.ARRAY_NORMAL] = out["normals"]
+	arrays[Mesh.ARRAY_TEX_UV] = out["uvs"]
+	arrays[Mesh.ARRAY_TEX_UV2] = out["uv2s"]
 	return arrays
 
 
-## Corner position. Height is the mean thickness of the cells that touch the corner.
-static func _corner(sheet: SheetModel, row: int, column: int) -> Vector3:
+## Thickness at a cell corner: the mean of the cells that touch it.
+static func corner_height(sheet: SheetModel, row: int, column: int) -> float:
 	var total := 0.0
 	var count := 0
 	for r in [row - 1, row]:
@@ -100,62 +100,74 @@ static func _corner(sheet: SheetModel, row: int, column: int) -> Vector3:
 			if r >= 0 and r < sheet.length_cells and c >= 0 and c < sheet.width_cells:
 				total += sheet.thickness[sheet.index(r, c)]
 				count += 1
-	var x := (column - sheet.width_cells * 0.5) * sheet.cell_width
-	var z := (row - sheet.length_cells * 0.5) * sheet.cell_length
-	return Vector3(x, total / count, z)
+	return total / count
 
 
-## A wall from the bench up to the top edge between two corners.
+## Upward normal of the bent bottom surface at a node, from its neighbors.
+static func _surface_normal(grid: SagGrid, row: int, column: int) -> Vector3:
+	var p := grid.position
+	var across := (
+		p[grid.index(row, mini(column + 1, grid.columns - 1))]
+		- p[grid.index(row, maxi(column - 1, 0))]
+	)
+	var along := (
+		p[grid.index(mini(row + 1, grid.rows - 1), column)]
+		- p[grid.index(maxi(row - 1, 0), column)]
+	)
+	var normal := along.cross(across)
+	return normal.normalized() if normal.length() > 1e-12 else Vector3.UP
+
+
+## A wall between outline nodes `a` and `b` ([row, column]). `inward` is the
+## [row, column] step to the nodes just inside, so the wall faces away from them.
 static func _add_wall(
-	sheet: SheetModel,
-	top_a: Vector3,
-	top_b: Vector3,
-	normal: Vector3,
-	vertices: PackedVector3Array,
-	normals: PackedVector3Array,
-	uvs: PackedVector2Array,
-	uv2s: PackedVector2Array
+	out: Dictionary,
+	grid: SagGrid,
+	top: PackedVector3Array,
+	bottom: PackedVector3Array,
+	uv: PackedVector2Array,
+	a: Array,
+	b: Array,
+	inward: Array
 ) -> void:
-	var bottom_a := Vector3(top_a.x, 0.0, top_a.z)
-	var bottom_b := Vector3(top_b.x, 0.0, top_b.z)
-	for triangle in [[bottom_a, bottom_b, top_a], [bottom_b, top_b, top_a]]:
-		_add_triangle(sheet, triangle, normal, true, vertices, normals, uvs, uv2s)
+	var ia := grid.index(a[0], a[1])
+	var ib := grid.index(b[0], b[1])
+	var inner_a := grid.index(a[0] + inward[0], a[1] + inward[1])
+	var inner_b := grid.index(b[0] + inward[0], b[1] + inward[1])
+	var outward := (bottom[ia] + bottom[ib]) - (bottom[inner_a] + bottom[inner_b])
+	var face := (bottom[ib] - bottom[ia]).cross(top[ia] - bottom[ia])
+	if face.dot(outward) < 0.0:
+		face = -face
+	face = face.normalized()
+	var low := Vector2(1.0, 0.0)
+	var high := Vector2(1.0, 1.0)
+	for triangle in [
+		[[bottom[ia], uv[ia], low], [bottom[ib], uv[ib], low], [top[ia], uv[ia], high]],
+		[[bottom[ib], uv[ib], low], [top[ib], uv[ib], high], [top[ia], uv[ia], high]],
+	]:
+		_add_triangle(
+			out,
+			[triangle[0][0], triangle[1][0], triangle[2][0]],
+			[face, face, face],
+			[triangle[0][1], triangle[1][1], triangle[2][1]],
+			[triangle[0][2], triangle[1][2], triangle[2][2]],
+			face
+		)
 
 
 ## Godot draws clockwise triangles as front faces. This orders each triangle so that
-## its front faces `normal`, so no caller has to get the winding right by hand.
+## its front faces `facing`, so no caller has to get the winding right by hand.
 static func _add_triangle(
-	sheet: SheetModel,
-	triangle: Array,
-	normal: Vector3,
-	wall: bool,
-	vertices: PackedVector3Array,
-	normals: PackedVector3Array,
-	uvs: PackedVector2Array,
-	uv2s: PackedVector2Array
+	out: Dictionary, points: Array, normals: Array, uvs: Array, uv2s: Array, facing: Vector3
 ) -> void:
-	var a: Vector3 = triangle[0]
-	var b: Vector3 = triangle[1]
-	var c: Vector3 = triangle[2]
-	if (c - a).cross(b - a).dot(normal) < 0.0:
-		var swap := b
-		b = c
-		c = swap
-	var width := sheet.width_cells * sheet.cell_width
-	var length := sheet.length_cells * sheet.cell_length
-	for point in [a, b, c]:
-		vertices.append(point)
-		normals.append(normal)
-		uvs.append(Vector2(point.x / width + 0.5, point.z / length + 0.5))
-		if wall:
-			var top := _corner_height_at(sheet, point)
-			uv2s.append(Vector2(1.0, point.y / top if top > 0.0 else 0.0))
-		else:
-			uv2s.append(Vector2.ZERO)
-
-
-## Wall top height at a wall vertex, so that UV2.y runs from 0 to 1 on every wall.
-static func _corner_height_at(sheet: SheetModel, point: Vector3) -> float:
-	var column := roundi(point.x / sheet.cell_width + sheet.width_cells * 0.5)
-	var row := roundi(point.z / sheet.cell_length + sheet.length_cells * 0.5)
-	return _corner(sheet, row, column).y
+	var order := [0, 1, 2]
+	var a: Vector3 = points[0]
+	var b: Vector3 = points[1]
+	var c: Vector3 = points[2]
+	if (c - a).cross(b - a).dot(facing) < 0.0:
+		order = [0, 2, 1]
+	for k in order:
+		out["vertices"].append(points[k])
+		out["normals"].append(normals[k])
+		out["uvs"].append(uvs[k])
+		out["uv2s"].append(uv2s[k])

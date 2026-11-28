@@ -29,8 +29,6 @@ uniform float crack_depth = 0.006;
 uniform float split_frequency = 250.0;
 uniform float fray_frequency = 1500.0;
 
-varying vec3 local_position;
-
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
@@ -57,10 +55,6 @@ float fbm(vec2 p) {
 	return total;
 }
 
-void vertex() {
-	local_position = VERTEX;
-}
-
 void fragment() {
 	vec2 cell_state = texture(state, UV).rg;
 	float moisture = cell_state.r;
@@ -82,10 +76,12 @@ void fragment() {
 	if (cracking > 0.0 && (wall || torn > edge_distance)) {
 		discard;
 	}
-	// Walls stand vertically, so their noise uses the height instead of one flat axis.
-	vec2 surface = UV2.x > 0.5
-		? vec2(local_position.x + local_position.z, local_position.y)
-		: local_position.xz;
+	// Noise follows the material, not the bent position, so grain and streaks stay
+	// on the dough when the sheet is lifted. Rest-pose meters: X across, Y along.
+	// A wall uses the position along its edge and its height.
+	vec2 surface = wall
+		? vec2(along_edge, UV2.y * 0.003)
+		: (UV - 0.5) * sheet_size;
 
 	// 0 above the white-pattern threshold, 1 when fully dry.
 	float dryness = clamp((white_pattern_moisture - moisture) / white_pattern_moisture, 0.0, 1.0);
@@ -105,7 +101,7 @@ void fragment() {
 	float roughness = mix(0.5 + 0.1 * grain, 0.95, max(film, dryness * 0.6));
 
 	// A laminated wall shows the seam between the two layers that did not bond.
-	if (UV2.x > 0.5 && laminated > 0.5) {
+	if (wall && laminated > 0.5) {
 		float seam = 1.0 - smoothstep(0.0, 0.1, abs(UV2.y - 0.5));
 		color *= 1.0 - 0.55 * seam;
 	}

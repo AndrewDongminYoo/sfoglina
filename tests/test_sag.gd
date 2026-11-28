@@ -1,0 +1,163 @@
+extends "res://tests/harness.gd"
+
+## SagGrid as a strip: the sheet bends only across the held edge and stays straight
+## along it. Each case below once broke in the preview, so each runs at the
+## preview's step length.
+##
+## The main stiffness pair is the one experiment 1 compares: two sheets of the same
+## thickness, one fresh and one left on the bench until the white pattern shows.
+
+const CELL := 0.005
+const THICKNESS := 0.003
+const STEP := 1.0 / 60.0
+const RAMP_FRAMES := 60
+const HOLD_FRAMES := 180
+const RELEASE_FRAMES := 240
+const LIFT := 0.03
+## The white-pattern stage: the center is just below WHITE_PATTERN_MOISTURE.
+const WHITE_PATTERN_SECONDS := 720.0
+## The dry sheet must lift off over at least this much more length, in meters,
+## so the difference is visible, not only measurable.
+const VISIBLE_MARGIN := 0.01
+
+
+func run(_tree: SceneTree) -> void:
+	_rest_stays_flat()
+	for edge in [SagGrid.Edge.FIRST_ROW, SagGrid.Edge.LAST_COLUMN]:
+		for rolled in [false, true]:
+			_lift_to_cap_and_release(edge, rolled, RAMP_FRAMES)
+			# A fast mouse drag reaches the cap in one frame. The strip once folded
+			# back onto itself after such a yank and lay in two overlapping layers.
+			_lift_to_cap_and_release(edge, rolled, 1)
+	_lift_is_capped()
+	_drying_sheet_lifts_off_further()
+	_thicker_sheet_lifts_off_further()
+
+
+func _sheet(thickness: float = THICKNESS) -> SheetModel:
+	return SheetModel.create(16, 24, CELL, thickness, 1.0)
+
+
+func _rest_stays_flat() -> void:
+	var grid := SagGrid.new(_sheet())
+	for n in 60:
+		grid.step(STEP)
+	expect(_highest(grid) < 1e-6, "an untouched sheet stays flat on the bench")
+
+
+## Short edge (first row) and long edge (last column), on a fresh sheet and on a
+## sheet rolled out to three times its length, raised over `ramp` frames.
+## The stretch while held is checked for a gradual lift only; a one-frame yank may
+## stretch for a moment, but the sheet must still come back flat and in order.
+func _lift_to_cap_and_release(edge: int, rolled: bool, ramp: int) -> void:
+	var sheet := _sheet()
+	if rolled:
+		sheet.roll(0.0025)
+		sheet.roll(0.002)
+		sheet.roll(0.001)
+	var grid := SagGrid.new(sheet)
+	var label := "edge %d%s ramp %d" % [edge, " rolled" if rolled else "", ramp]
+	grid.hold_edge(edge)
+	var cap := grid.max_lift()
+	var held_stretch := 1.0
+	for frame in ramp + HOLD_FRAMES:
+		grid.set_lift(cap * minf(1.0, float(frame + 1) / ramp))
+		grid.step(STEP)
+		if frame >= ramp:
+			held_stretch = maxf(held_stretch, _max_stretch(grid))
+	var held_height := grid.chain_height(0)
+	var grip := grid.chain_along(1)
+	var contact := grid.first_contact_along()
+	print(
+		(
+			"%s: cap=%.4f held=%.4f stretch=%.3f grip=%.4f contact=%.4f"
+			% [label, cap, held_height, held_stretch, grip, contact]
+		)
+	)
+	expect(absf(held_height - cap) < 1e-6, "%s: the held edge reaches the cap" % label)
+	expect(held_stretch < 1.02, "%s: lifting stretches under 2%% (%.3f)" % [label, held_stretch])
+	expect(contact > grip, "%s: the sheet meets the bench beyond the held edge" % label)
+	grid.release()
+	for frame in RELEASE_FRAMES:
+		grid.step(STEP)
+	var released_stretch := _max_stretch(grid)
+	var highest := _highest(grid)
+	print("%s: released stretch=%.3f highest=%.5f" % [label, released_stretch, highest])
+	expect(
+		released_stretch < 1.01,
+		"%s: released sheet is unstretched (%.3f)" % [label, released_stretch]
+	)
+	expect(highest < 0.0005, "%s: released sheet lies flat (%.4f m)" % [label, highest])
+	var smallest_gap := INF
+	for k in range(1, grid.chain_count()):
+		smallest_gap = minf(smallest_gap, grid.chain_along(k) - grid.chain_along(k - 1))
+	expect(
+		smallest_gap > 0.5 * SagGrid.NODE_SPACING,
+		"%s: released sheet lies in order, not folded onto itself (%.4f)" % [label, smallest_gap]
+	)
+
+
+func _lift_is_capped() -> void:
+	var grid := SagGrid.new(_sheet())
+	grid.hold_edge(SagGrid.Edge.FIRST_ROW)
+	grid.set_lift(1.0)
+	var first_frame := 0.0
+	for frame in HOLD_FRAMES:
+		grid.step(STEP)
+		if frame == 0:
+			first_frame = grid.chain_height(0)
+	expect(
+		first_frame <= SagGrid.MAX_LIFT_SPEED * STEP + 1e-6,
+		"the hand rises no faster than MAX_LIFT_SPEED (%.4f m in one frame)" % first_frame
+	)
+	expect(absf(grid.chain_height(0) - grid.max_lift()) < 1e-6, "a lift above the cap is clamped")
+
+
+func _drying_sheet_lifts_off_further() -> void:
+	var fresh := SagGrid.new(_sheet())
+	fresh.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+	var drying_sheet := _sheet()
+	drying_sheet.dry(WHITE_PATTERN_SECONDS, false)
+	var drying := SagGrid.new(drying_sheet)
+	drying.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+	var a := fresh.lift_off_length()
+	var b := drying.lift_off_length()
+	print("lift-off fresh=%.4f drying=%.4f" % [a, b])
+	expect(
+		b - a >= VISIBLE_MARGIN,
+		"a sheet at the white-pattern stage lifts off visibly further (%.4f vs %.4f)" % [b, a]
+	)
+
+
+func _thicker_sheet_lifts_off_further() -> void:
+	var thin := SagGrid.new(_sheet(0.0015))
+	thin.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+	var thick := SagGrid.new(_sheet(THICKNESS))
+	thick.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+	var a := thin.lift_off_length()
+	var b := thick.lift_off_length()
+	print("lift-off thin=%.4f thick=%.4f" % [a, b])
+	expect(b > a, "a thicker sheet lifts off further (%.4f vs %.4f)" % [b, a])
+
+
+func _highest(grid: SagGrid) -> float:
+	var highest := 0.0
+	for p in grid.position:
+		highest = maxf(highest, p.y)
+	return highest
+
+
+func _max_stretch(grid: SagGrid) -> float:
+	var longest := 0.0
+	for row in grid.rows:
+		for column in grid.columns:
+			var i := grid.index(row, column)
+			for neighbor in [[row, column + 1], [row + 1, column]]:
+				if neighbor[0] < grid.rows and neighbor[1] < grid.columns:
+					var j := grid.index(neighbor[0], neighbor[1])
+					var ratio := (
+						grid.position[i].distance_to(grid.position[j])
+						/ grid.rest[i].distance_to(grid.rest[j])
+					)
+					longest = maxf(longest, ratio)
+	return longest

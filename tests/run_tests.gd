@@ -5,6 +5,7 @@ const Harness := preload("res://tests/harness.gd")
 ## suite fails as "cannot load" instead of passing or looking like a typo.
 const SUITES := {
 	"presentation": "res://tests/test_presentation.gd",
+	"sag": "res://tests/test_sag.gd",
 	"sim": "res://tests/test_sim.gd",
 }
 

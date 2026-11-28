@@ -1,0 +1,430 @@
+class_name SagGrid
+extends RefCounted
+
+## Shape of a lifted sheet, as a strip: the sheet bends only across the held edge
+## and stays straight along it.
+##
+## One chain of nodes runs across the held edge, through the middle of the sheet.
+## XPBD solves that chain, and every parallel grid line takes its profile. A full
+## 2D cloth crumpled when a patch was lifted, stretched by half when part of an
+## edge was lifted, and folded over itself when a long edge was lifted; fixing that
+## needs self-collision, and PRODUCT.md section 6 does not ask for full dough
+## physics. Lifting a corner or a part of an edge waits for a later experiment.
+##
+## Bending stiffness comes from the model on every refresh, so this grid keeps no
+## copy of dough state. Wet or thin dough bends easily; drying dough stiffens.
+## The bench is the plane y = 0.
+
+enum Edge { FIRST_ROW, LAST_ROW, FIRST_COLUMN, LAST_COLUMN }
+
+const NODE_SPACING := 0.005
+const GRAVITY := -9.8
+## Each step() runs this many substeps. Short substeps hold a long chain at its
+## length far better than more iterations on one long step.
+const SUBSTEPS := 8
+const ITERATIONS := 20
+const DAMPING := 0.98
+## Friction coefficient of floured dough on the board, and the height below which a
+## node counts as resting on it.
+const BENCH_FRICTION := 0.6
+const CONTACT_HEIGHT := 1e-5
+## Below this height, neighbors keep at least ORDER_GAP of their spacing apart.
+const ORDER_BAND := 0.004
+const ORDER_GAP := 0.5
+## Fastest the hand raises or lowers the held edge, in meters per second.
+const MAX_LIFT_SPEED := 0.25
+## The held edge rises at most this fraction of the span across it. Higher, the
+## held edge is pulled in past the middle and the strip folds over itself.
+const LIFT_CAP_FRACTION := 1.0 / 3.0
+## A hand rarely lifts a sheet edge higher than this. On a long rolled sheet the
+## fraction alone allowed 12 cm, and the hanging part stretched by almost 9%.
+const MAX_HAND_LIFT := 0.06
+## Node mass is proportional to thickness * spacing, relative to these. Both mass
+## and stiffness scale with the spacing, so the shape does not depend on it.
+const REFERENCE_THICKNESS := 0.003
+const REFERENCE_SPACING := 0.01
+## Bending stiffness k = BEND_MODULUS * (t / h)^3 * exp(DRY_STIFFENING * (1 - m)),
+## for thickness t, node spacing h and moisture m. The midpoint deviation of a bend
+## of fixed curvature grows with h^2, so k must grow as 1 / h^3 to keep the energy.
+## Tuning values, chosen so that a sheet at the white-pattern stage lifts off the
+## bench over a visibly longer span than a fresh sheet of the same thickness.
+const BEND_MODULUS := 2.0e5
+const DRY_STIFFENING := 8.0
+
+var sheet: SheetModel
+## Grid node count across (X) and along (Z) the sheet.
+var columns: int
+var rows: int
+var rest: PackedVector3Array
+var position: PackedVector3Array
+
+## The chain: node k lies on grid line k counted from the held edge. `along` is
+## the distance from the held edge's rest line into the sheet; `height` is Y.
+var _edge := Edge.FIRST_ROW
+var _holding := false
+var _lift := 0.0
+var _target_lift := 0.0
+var _along := PackedFloat32Array()
+var _height := PackedFloat32Array()
+var _previous_along := PackedFloat32Array()
+var _previous_height := PackedFloat32Array()
+var _spacing := PackedFloat32Array()
+var _inverse_mass := PackedFloat32Array()
+var _bend_compliance := PackedFloat32Array()
+
+
+func _init(value: SheetModel) -> void:
+	sheet = value
+	rebuild()
+
+
+## Recreate the grid flat on the bench. Call after roll or fold.
+func rebuild() -> void:
+	var width := sheet.width_cells * sheet.cell_width
+	var length := sheet.length()
+	columns = maxi(3, roundi(width / NODE_SPACING) + 1)
+	rows = maxi(3, roundi(length / NODE_SPACING) + 1)
+	rest = PackedVector3Array()
+	for row in rows:
+		for column in columns:
+			var u := float(column) / (columns - 1)
+			var v := float(row) / (rows - 1)
+			rest.append(Vector3((u - 0.5) * width, 0.0, (v - 0.5) * length))
+	position = rest.duplicate()
+	_holding = false
+	_lift = 0.0
+	_target_lift = 0.0
+	_start_chain(Edge.FIRST_ROW)
+
+
+## Read thickness and moisture from the model. Call after dry.
+func refresh_from_sheet() -> void:
+	var count := chain_count()
+	_inverse_mass.resize(count)
+	_bend_compliance.resize(count)
+	for k in count:
+		var i := _middle_node(k)
+		var spacing := _node_spacing(k)
+		_inverse_mass[k] = (REFERENCE_THICKNESS * REFERENCE_SPACING) / (thickness_at(i) * spacing)
+		_bend_compliance[k] = 1.0 / bend_stiffness(i, spacing)
+
+
+func index(row: int, column: int) -> int:
+	return row * columns + column
+
+
+## UV of a node on the sheet, from its rest position.
+func uv_at(i: int) -> Vector2:
+	var width := sheet.width_cells * sheet.cell_width
+	return Vector2(rest[i].x / width + 0.5, rest[i].z / sheet.length() + 0.5)
+
+
+func thickness_at(i: int) -> float:
+	var uv := uv_at(i)
+	var row := roundi(uv.y * sheet.length_cells)
+	var column := roundi(uv.x * sheet.width_cells)
+	return SheetVisual.corner_height(sheet, row, column)
+
+
+func moisture_at(i: int) -> float:
+	var uv := uv_at(i)
+	var row := clampi(floori(uv.y * sheet.length_cells), 0, sheet.length_cells - 1)
+	var column := clampi(floori(uv.x * sheet.width_cells), 0, sheet.width_cells - 1)
+	return sheet.moisture[sheet.index(row, column)]
+
+
+func bend_stiffness(i: int, spacing: float) -> float:
+	var ratio := thickness_at(i) / spacing
+	return BEND_MODULUS * ratio * ratio * ratio * exp(DRY_STIFFENING * (1.0 - moisture_at(i)))
+
+
+## Rest spacing around chain node k: the mean of its two segments.
+func _node_spacing(k: int) -> float:
+	if _spacing.is_empty():
+		return NODE_SPACING
+	var before := _spacing[k - 1] if k > 0 else _spacing[k]
+	var after := _spacing[k] if k < _spacing.size() else _spacing[k - 1]
+	return (before + after) * 0.5
+
+
+## Start holding `edge`. The chain restarts from the current shape, so a sheet
+## that has settled flat can be lifted by another edge.
+func hold_edge(edge: Edge) -> void:
+	_start_chain(edge)
+	_holding = true
+	_lift = 0.0
+	_target_lift = 0.0
+
+
+## Height the held edge moves toward, clamped to max_lift(). The hand follows at
+## no more than MAX_LIFT_SPEED: a mouse drag can jump to the cap in one frame, and
+## that yank left the held sheet stretched by up to half.
+func set_lift(height: float) -> void:
+	_target_lift = clampf(height, 0.0, max_lift())
+
+
+func release() -> void:
+	_holding = false
+
+
+## The highest the held edge may rise: a fraction of the span across it.
+func max_lift() -> float:
+	var span := 0.0
+	for spacing in _spacing:
+		span += spacing
+	return minf(span * LIFT_CAP_FRACTION, MAX_HAND_LIFT)
+
+
+## The edge nearest `point` (X, Z on the bench) within `reach`, or -1.
+func nearest_edge(point: Vector2, reach: float) -> int:
+	var best := -1
+	var best_distance := reach
+	for edge in [Edge.FIRST_ROW, Edge.LAST_ROW, Edge.FIRST_COLUMN, Edge.LAST_COLUMN]:
+		for i in _outline(edge):
+			var distance := Vector2(position[i].x, position[i].z).distance_to(point)
+			if distance < best_distance:
+				best = edge
+				best_distance = distance
+	return best
+
+
+func chain_height(k: int) -> float:
+	return _height[k]
+
+
+func chain_along(k: int) -> float:
+	return _along[k]
+
+
+## How far into the sheet the first chain node past the grip rests on the bench,
+## or INF when the whole strip is off the bench.
+func first_contact_along(contact_height: float = 0.0005) -> float:
+	for k in range(2, chain_count()):
+		if _height[k] <= contact_height:
+			return _along[k]
+	return INF
+
+
+## Rest length along the strip from the held edge to where it first rests on the
+## bench. Used to compare stiffness.
+func lift_off_length(contact_height: float = 0.0005) -> float:
+	var length := 0.0
+	for k in range(1, chain_count()):
+		if _height[k] <= contact_height:
+			var above := _height[k - 1]
+			var fraction := (above - contact_height) / maxf(above - _height[k], 1e-9)
+			return length + clampf(fraction, 0.0, 1.0) * _spacing[k - 1]
+		length += _spacing[k - 1]
+	return length
+
+
+## Hold the first row and raise it to `height` over 60 steps, then keep it there.
+func lift_edge(height: float, steps: int, dt: float = 1.0 / 60.0) -> void:
+	hold_edge(Edge.FIRST_ROW)
+	for n in steps:
+		set_lift(height * minf(1.0, float(n + 1) / 60.0))
+		step(dt)
+
+
+func step(dt: float) -> void:
+	for n in SUBSTEPS:
+		_lift = move_toward(_lift, _target_lift, MAX_LIFT_SPEED * dt / SUBSTEPS)
+		_substep(dt / SUBSTEPS)
+	_write_profile()
+
+
+func _substep(dt: float) -> void:
+	var count := chain_count()
+	var dt2 := dt * dt
+	for k in count:
+		var velocity_along := (_along[k] - _previous_along[k]) * DAMPING
+		var velocity_height := (_height[k] - _previous_height[k]) * DAMPING
+		_previous_along[k] = _along[k]
+		_previous_height[k] = _height[k]
+		_along[k] += velocity_along
+		_height[k] += velocity_height + GRAVITY * dt2
+	_project_held_and_bench()
+	var bend_lambda := PackedVector2Array()
+	bend_lambda.resize(count)
+	bend_lambda.fill(Vector2.ZERO)
+	for iteration in ITERATIONS:
+		for k in count - 1:
+			_solve_stretch(k)
+		for k in range(1, count - 1):
+			bend_lambda[k] = _solve_bend(k, _bend_compliance[k] / dt2, bend_lambda[k])
+		_keep_order()
+		_project_held_and_bench()
+	# Coulomb-like friction on the velocity carried into the next step. Moving
+	# positions back here froze a stretched sheet in place after release.
+	var limit := BENCH_FRICTION * -GRAVITY * dt2
+	for k in count:
+		if _height[k] > CONTACT_HEIGHT or _is_held(k):
+			continue
+		var slide := _along[k] - _previous_along[k]
+		var kept := signf(slide) * maxf(0.0, absf(slide) - limit)
+		_previous_along[k] = _along[k] - kept
+
+
+## Fingers hold the edge level, so the first two chain nodes share the height. One
+## held node acts as a hinge and the strip hangs straight down at any stiffness.
+## Only the height is held: a hand peels the sheet and drifts inward as it rises.
+func _is_held(k: int) -> bool:
+	return _holding and k < 2
+
+
+## The strip has no self-collision, so it must never pass over itself. Going out
+## from the held edge, a node may not come back toward it: that rules out a curl
+## in the air and lets a vertical hang through. On the bench, neighbors also keep
+## half a spacing apart; a strip that folded back there lay in two layers at the
+## same height after a fast lift, and the screen showed them as stripes.
+func _keep_order() -> void:
+	for k in chain_count() - 1:
+		var near_bench := minf(_height[k], _height[k + 1]) < ORDER_BAND
+		var needed := ORDER_GAP * _spacing[k] if near_bench else 0.0
+		var gap := _along[k + 1] - _along[k]
+		if gap >= needed:
+			continue
+		var wa := _inverse_mass[k]
+		var wb := _inverse_mass[k + 1]
+		var push := (needed - gap) / (wa + wb)
+		_along[k] -= push * wa
+		_along[k + 1] += push * wb
+
+
+func _project_held_and_bench() -> void:
+	for k in chain_count():
+		if _is_held(k):
+			_height[k] = _lift
+		elif _height[k] < 0.0:
+			_height[k] = 0.0
+
+
+func _solve_stretch(k: int) -> void:
+	var wa := _inverse_mass[k]
+	var wb := _inverse_mass[k + 1]
+	var delta := Vector2(_along[k] - _along[k + 1], _height[k] - _height[k + 1])
+	var distance := delta.length()
+	if distance < 1e-9:
+		return
+	var correction := delta / distance * (distance - _spacing[k]) / (wa + wb)
+	_along[k] -= correction.x * wa
+	_height[k] -= correction.y * wa
+	_along[k + 1] += correction.x * wb
+	_height[k + 1] += correction.y * wb
+
+
+## Linear bending: node k is held at the midpoint of its two neighbors. A distance
+## constraint between every second node barely resisted small bends. Returns the
+## new lambda.
+func _solve_bend(k: int, alpha: float, lambda: Vector2) -> Vector2:
+	var wa := _inverse_mass[k - 1]
+	var wm := _inverse_mass[k]
+	var wb := _inverse_mass[k + 1]
+	var w := wm + 0.25 * wa + 0.25 * wb
+	var constraint := Vector2(
+		_along[k] - (_along[k - 1] + _along[k + 1]) * 0.5,
+		_height[k] - (_height[k - 1] + _height[k + 1]) * 0.5
+	)
+	var delta_lambda := (-constraint - lambda * alpha) / (w + alpha)
+	_along[k] += delta_lambda.x * wm
+	_height[k] += delta_lambda.y * wm
+	_along[k - 1] -= delta_lambda.x * 0.5 * wa
+	_height[k - 1] -= delta_lambda.y * 0.5 * wa
+	_along[k + 1] -= delta_lambda.x * 0.5 * wb
+	_height[k + 1] -= delta_lambda.y * 0.5 * wb
+	return lambda + delta_lambda
+
+
+func _across_rows() -> bool:
+	return _edge == Edge.FIRST_ROW or _edge == Edge.LAST_ROW
+
+
+func chain_count() -> int:
+	return rows if _across_rows() else columns
+
+
+## Grid line of chain node k: row or column index, counted from the held edge.
+func _line_of(k: int) -> int:
+	match _edge:
+		Edge.LAST_ROW:
+			return rows - 1 - k
+		Edge.LAST_COLUMN:
+			return columns - 1 - k
+	return k
+
+
+## The grid node of chain node k on the middle line of the sheet.
+func _middle_node(k: int) -> int:
+	if _across_rows():
+		return index(_line_of(k), columns / 2)
+	return index(rows / 2, _line_of(k))
+
+
+## +1 when the held edge is at the low end of its axis, -1 at the high end.
+func _direction() -> float:
+	return -1.0 if _edge == Edge.LAST_ROW or _edge == Edge.LAST_COLUMN else 1.0
+
+
+func _axis_value(p: Vector3) -> float:
+	return p.z if _across_rows() else p.x
+
+
+func _start_chain(edge: Edge) -> void:
+	_edge = edge
+	var count := chain_count()
+	_along.resize(count)
+	_height.resize(count)
+	_spacing.resize(maxi(count - 1, 0))
+	var origin := _axis_value(rest[_middle_node(0)])
+	for k in count:
+		var i := _middle_node(k)
+		_along[k] = (_axis_value(position[i]) - origin) * _direction()
+		_height[k] = position[i].y
+		if k > 0:
+			_spacing[k - 1] = absf(_axis_value(rest[i]) - _axis_value(rest[_middle_node(k - 1)]))
+	_previous_along = _along.duplicate()
+	_previous_height = _height.duplicate()
+	refresh_from_sheet()
+
+
+## Every grid line parallel to the held edge takes the chain's profile.
+func _write_profile() -> void:
+	var origin := _axis_value(rest[_middle_node(0)])
+	var direction := _direction()
+	for row in rows:
+		for column in columns:
+			var i := index(row, column)
+			var k := _chain_index(row, column)
+			var along := origin + _along[k] * direction
+			if _across_rows():
+				position[i] = Vector3(rest[i].x, _height[k], along)
+			else:
+				position[i] = Vector3(along, _height[k], rest[i].z)
+
+
+func _chain_index(row: int, column: int) -> int:
+	var line := row if _across_rows() else column
+	match _edge:
+		Edge.LAST_ROW:
+			return rows - 1 - line
+		Edge.LAST_COLUMN:
+			return columns - 1 - line
+	return line
+
+
+func _outline(edge: Edge) -> PackedInt32Array:
+	var line := PackedInt32Array()
+	match edge:
+		Edge.FIRST_ROW:
+			for c in columns:
+				line.append(index(0, c))
+		Edge.LAST_ROW:
+			for c in columns:
+				line.append(index(rows - 1, c))
+		Edge.FIRST_COLUMN:
+			for r in rows:
+				line.append(index(r, 0))
+		Edge.LAST_COLUMN:
+			for r in rows:
+				line.append(index(r, columns - 1))
+	return line
