@@ -14,6 +14,7 @@ func run(_tree: SceneTree) -> void:
 		"the white pattern shows before folds stop bonding"
 	)
 	_edges_crack_before_center_stops_bonding()
+	_edges_crack_after_about_ten_minutes()
 	_roll_keeps_volume()
 	_roll_uneven_sheet_keeps_volume()
 	_roll_sets_gap_thickness_and_length()
@@ -86,7 +87,7 @@ func _dry_only_lowers_moisture() -> void:
 	var previous := sheet.moisture.duplicate()
 	var lowered := true
 	for step in 50:
-		sheet.dry(30.0, false)
+		sheet.dry(120.0, false)
 		for i in sheet.moisture.size():
 			if sheet.moisture[i] > previous[i] or sheet.moisture[i] < 0.0:
 				lowered = false
@@ -110,6 +111,16 @@ func _edges_crack_before_center_stops_bonding() -> void:
 		sheet.moisture[center] >= SheetModel.BOND_MOISTURE,
 		"the center still bonds when the edge starts to crack"
 	)
+
+
+## A yolk-only dough cracks at the edge after about 10 minutes in the open.
+func _edges_crack_after_about_ten_minutes() -> void:
+	var sheet := _fresh()
+	var edge := sheet.index(0, 4)
+	sheet.dry(540.0, false)
+	expect(sheet.moisture[edge] >= SheetModel.CRACK_MOISTURE, "no crack after 9 minutes")
+	sheet.dry(120.0, false)
+	expect(sheet.moisture[edge] < SheetModel.CRACK_MOISTURE, "the edge cracks by 11 minutes")
 
 
 func _cover_slows_drying() -> void:

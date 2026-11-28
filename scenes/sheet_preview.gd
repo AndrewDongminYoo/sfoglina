@@ -15,7 +15,7 @@ const CELL := 0.005
 const START_THICKNESS := 0.003
 const ROLL_STEP := 0.0005
 const CAPTURE_FRAMES := 8
-const DRY_STEP_SECONDS := 30
+const DRY_STEP_SECONDS := 120
 
 var _sheet_mesh := SheetMesh.new()
 var _camera := Camera3D.new()

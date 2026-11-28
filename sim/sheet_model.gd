@@ -16,8 +16,11 @@ const WHITE_PATTERN_MOISTURE := 0.8
 const CRACK_MOISTURE := 0.75
 ## Moisture at or above this value lets two layers bond when folded.
 const BOND_MOISTURE := 0.7
-## Moisture lost per second on the open bench. Tuning value, not measured.
-const DRY_RATE := 1.0 / 600.0
+## Moisture lost per second on the open bench. Tuned for a yolk-only dough, whose
+## edges crack after about 10 minutes in the open: an edge cell reaches
+## CRACK_MOISTURE at (1 - CRACK_MOISTURE) / (DRY_RATE * EDGE_FACTOR) = 600 s.
+## Wetter doughs dry slower; one rate is enough while experiment 1 uses one dough.
+const DRY_RATE := 1.0 / 3600.0
 ## Fraction of DRY_RATE that applies under the dough cover.
 const COVER_FACTOR := 0.1
 ## Edge cells dry this many times faster than inner cells.
