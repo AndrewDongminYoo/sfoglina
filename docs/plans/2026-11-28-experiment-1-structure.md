@@ -76,3 +76,15 @@ Edges dry faster, so they crack first, and that is the warning to finish the she
 `SheetModel.CRACK_MOISTURE` sets the stage, and a headless check keeps it before the center reaches `BOND_MOISTURE`.
 The step 3 manual check is therefore the drying sequence from fresh dough (`--dry-seconds`), not the laminated cross-section.
 The laminated seam stays in the shader, but it is not a signal that experiment 1 tests.
+
+## Correction (2026-11-28, step 4)
+
+- The lifted sheet is a strip, not a 2D cloth. The mouse holds one whole edge, and the sheet bends only across it. One XPBD chain runs across the held edge through the middle of the sheet, and every parallel grid line takes its profile. The 2D cloth was tried first and dropped: lifting a patch in the middle crumpled the sheet, lifting part of an edge stretched it by about half, and lifting a long edge folded it over itself. Fixing those needs self-collision, which PRODUCT.md section 6 does not ask for. Lifting a corner or part of an edge waits for a later experiment.
+- The render grid and the chain have a node spacing of 5 mm, not about 32 x 16 nodes. Node mass scales with thickness times spacing, and bending stiffness with (thickness / spacing)^3, so the shape does not depend on the spacing. The state texture carries the cell detail.
+- Bending is a linear constraint that holds each node at the midpoint of its two neighbors. A distance constraint between every second node barely resisted small bends.
+- The first two chain nodes are held at the same height, and only their height is held. One held node acted as a hinge, and holding the position along the bench as well left no shape without stretching.
+- The hand rises at most 25 cm/s, and the held edge rises at most a third of the span across it, and never above 6 cm. A one-frame mouse yank stretched the held sheet by up to half, and 12 cm on a long rolled sheet stretched it by about 9%.
+- Going out from the held edge, a chain node may not come back toward it, and near the bench neighbors keep half a spacing apart. Without this, a fast lift folded the strip back onto itself, and the two layers at the same height showed as stripes.
+- The bench has Coulomb-like friction on the velocity a node carries into the next step. Without friction the resting part slid under the held edge. Friction that moved positions back froze a stretched sheet after release.
+- Each frame runs 8 substeps of 20 iterations. On the longest sheet of experiment 1 (1241 render nodes), one held frame costs about 23 ms (10 ms chain, 13 ms mesh rebuild), so it drops below 60 fps while held. The preview runs the chain only while the sheet is held or settling.
+- The step 4 check measures the lift-off length: how far along the sheet it stays off the bench when its edge is held 3 cm up. The compared pair is the one experiment 1 uses, same thickness, fresh and at the white-pattern stage.
