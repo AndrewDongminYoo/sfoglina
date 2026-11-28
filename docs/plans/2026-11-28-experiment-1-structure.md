@@ -62,3 +62,9 @@ Thus `scripts/check.sh` fails when the log contains `SCRIPT ERROR:`, `ERROR:`, o
 ```
 
 Headless Godot runs follow the machine limit: at most 2 at the same time, and only when the load average is below 8.
+
+## Correction (2026-11-28, step 2)
+
+The cell size across the sheet (`cell_width`) is constant, but the cell size along the sheet (`cell_length`) is not.
+After a pass, the row count is the new length divided by `cell_width`, rounded, so `cell_length` stays near `cell_width` but differs from it by the rounding.
+When rows have different thicknesses, the resample scales thickness by the rounding error so that the volume stays exact.
