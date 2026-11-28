@@ -72,28 +72,37 @@ func volume() -> float:
 	return total * cell_width * cell_length
 
 
-## One pass through the roller at `gap`. Cells thicker than the gap come out at the
-## gap thickness, and the sheet gets longer so that the volume stays the same.
-## Width does not change.
-func roll(gap: float) -> void:
-	if _max_thickness() <= gap:
-		return
+## A pass through the roller at `gap`, starting at row 0. Cells thicker than the
+## gap come out at the gap thickness, and the sheet gets longer so that the volume
+## stays the same. Width does not change.
+##
+## `front` is how much rolled sheet has come out of the roller, measured from row
+## 0. Only rows that start before it are rolled, so the crank can feed the sheet a
+## little at a time; rows already through are at the gap and do not change again.
+## Returns true when the sheet changed.
+func roll(gap: float, front: float = INF) -> bool:
 	var row_lengths := PackedFloat32Array()
 	row_lengths.resize(length_cells)
-	var new_thickness := PackedFloat32Array()
-	new_thickness.resize(thickness.size())
+	var new_thickness := thickness.duplicate()
 	var total_length := 0.0
+	var changed := false
 	for row in length_cells:
-		var before := 0.0
-		var after := 0.0
-		for column in width_cells:
-			var i := index(row, column)
-			before += thickness[i]
-			new_thickness[i] = minf(thickness[i], gap)
-			after += new_thickness[i]
-		row_lengths[row] = cell_length * before / after
+		row_lengths[row] = cell_length
+		if total_length < front:
+			var before := 0.0
+			var after := 0.0
+			for column in width_cells:
+				var i := index(row, column)
+				before += thickness[i]
+				new_thickness[i] = minf(thickness[i], gap)
+				after += new_thickness[i]
+			if after < before:
+				row_lengths[row] = cell_length * before / after
+				changed = true
 		total_length += row_lengths[row]
-	_resample_rows(new_thickness, row_lengths, total_length)
+	if changed:
+		_resample_rows(new_thickness, row_lengths, total_length)
+	return changed
 
 
 ## Lose moisture for `seconds` on the bench. Under the cover, drying is slower.
@@ -150,20 +159,15 @@ func fold(at_row: int) -> void:
 	laminated = new_laminated
 
 
-func _max_thickness() -> float:
-	var result := 0.0
-	for value in thickness:
-		result = maxf(result, value)
-	return result
-
-
 func _is_edge(row: int, column: int) -> bool:
 	return row == 0 or row == length_cells - 1 or column == 0 or column == width_cells - 1
 
 
 ## Rebuild the rows on a regular grid after each source row got its own length.
-## Each new row takes the state of the source row under its center. Thickness is
-## then scaled by the rounding error, so the volume is exact.
+## Each new row takes the state of the source row under its center. The cell length
+## then absorbs the rounding error, so the volume is exact and thickness stays as
+## sampled. Scaling thickness instead left cells slightly above the gap, and every
+## later feed rolled them again.
 func _resample_rows(
 	source_thickness: PackedFloat32Array, row_lengths: PackedFloat32Array, total_length: float
 ) -> void:
@@ -195,10 +199,7 @@ func _resample_rows(
 			new_moisture[out] = moisture[src]
 			new_laminated[out] = laminated[src]
 			resampled_volume += source_thickness[src]
-	resampled_volume *= cell_width * new_cell_length
-	var correction := source_volume / resampled_volume
-	for i in new_thickness.size():
-		new_thickness[i] *= correction
+	new_cell_length = source_volume / (resampled_volume * cell_width)
 	length_cells = rows
 	cell_length = new_cell_length
 	thickness = new_thickness

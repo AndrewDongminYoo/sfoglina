@@ -17,6 +17,10 @@ func run(_tree: SceneTree) -> void:
 	_edges_crack_after_about_ten_minutes()
 	_roll_keeps_volume()
 	_roll_uneven_sheet_keeps_volume()
+	_roll_never_leaves_cells_above_gap()
+	_repeated_roll_is_a_no_op()
+	_progressive_roll_matches_full_pass()
+	_partial_roll_leaves_the_rest()
 	_roll_sets_gap_thickness_and_length()
 	_roll_wider_than_sheet_changes_nothing()
 	_dry_only_lowers_moisture()
@@ -55,6 +59,77 @@ func _roll_keeps_volume() -> void:
 
 ## Rows of one and two layers get different lengths, so the row count is rounded and
 ## the resample has to correct thickness.
+## A partly folded sheet: rows of one and two layers.
+func _partly_folded() -> SheetModel:
+	var sheet := _fresh(11)
+	sheet.fold(4)
+	return sheet
+
+
+func _thickest(sheet: SheetModel) -> float:
+	var result := 0.0
+	for value in sheet.thickness:
+		result = maxf(result, value)
+	return result
+
+
+## Regression: the resample once scaled thickness to fix the volume, so cells came
+## out slightly above the gap and were rolled again on every later feed.
+func _roll_never_leaves_cells_above_gap() -> void:
+	var sheet := _partly_folded()
+	var before := sheet.volume()
+	sheet.roll(0.0045)
+	expect(_thickest(sheet) <= 0.0045 * (1.0 + 1e-6), "no cell is above the gap after a pass")
+	expect(_close(sheet.volume(), before), "the pass keeps volume")
+
+
+func _repeated_roll_is_a_no_op() -> void:
+	var sheet := _partly_folded()
+	sheet.roll(0.0045)
+	var thickness := sheet.thickness.duplicate()
+	var rows := sheet.length_cells
+	var cell_length := sheet.cell_length
+	sheet.roll(0.0045)
+	expect(
+		(
+			sheet.thickness == thickness
+			and sheet.length_cells == rows
+			and sheet.cell_length == cell_length
+		),
+		"a second pass at the same gap changes nothing"
+	)
+
+
+## The crank feeds the sheet a little at a time. Many short feeds must end where
+## one full pass ends.
+func _progressive_roll_matches_full_pass() -> void:
+	var full := _partly_folded()
+	full.roll(0.0035)
+	var fed := _partly_folded()
+	var front := 0.0
+	while front < fed.length() + CELL:
+		front += 0.003
+		fed.roll(0.0035, front)
+	expect(_close(fed.volume(), full.volume()), "short feeds keep the volume of one pass")
+	expect(
+		absf(fed.length() - full.length()) <= CELL,
+		"short feeds end within one cell of one pass (%.4f vs %.4f)" % [fed.length(), full.length()]
+	)
+	expect(_thickest(fed) <= 0.0035 * (1.0 + 1e-6), "short feeds leave no cell above the gap")
+
+
+func _partial_roll_leaves_the_rest() -> void:
+	var sheet := _fresh()
+	var before := sheet.volume()
+	sheet.roll(0.002, 0.02)
+	expect(_close(sheet.thickness[sheet.index(0, 4)], 0.002), "the fed front is at the gap")
+	var last := sheet.index(sheet.length_cells - 1, 4)
+	expect(
+		_close(sheet.thickness[last], START_THICKNESS), "the part not yet fed keeps its thickness"
+	)
+	expect(_close(sheet.volume(), before), "a partial feed keeps volume")
+
+
 func _roll_uneven_sheet_keeps_volume() -> void:
 	var sheet := _fresh(11)
 	sheet.fold(4)
