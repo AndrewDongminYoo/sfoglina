@@ -88,3 +88,11 @@ The laminated seam stays in the shader, but it is not a signal that experiment 1
 - The bench has Coulomb-like friction on the velocity a node carries into the next step. Without friction the resting part slid under the held edge. Friction that moved positions back froze a stretched sheet after release.
 - Each frame runs 8 substeps of 20 iterations. On the longest sheet of experiment 1 (1241 render nodes), one held frame costs about 23 ms (10 ms chain, 13 ms mesh rebuild), so it drops below 60 fps while held. The preview runs the chain only while the sheet is held or settling.
 - The step 4 check measures the lift-off length: how far along the sheet it stays off the bench when its edge is held 3 cm up. The compared pair is the one experiment 1 uses, same thickness, fresh and at the white-pattern stage.
+
+## Correction (2026-11-29, step 5)
+
+- The crank rolls the sheet progressively. `SheetModel.roll(gap, front)` rolls only the rows that start within `front` of row 0, and `RollerModel` passes the length fed so far (roller radius times crank angle). A sheet that only slid into the rollers and became longer when the pass ended would make the circular crank a progress bar, which PRODUCT.md section 1 rules out.
+- The resample after a pass now puts the rounding error into `cell_length` and keeps thickness as sampled. Scaling thickness left cells slightly above the gap, so every later feed rolled them again and the sheet crept longer. This also corrects the step 2 description of the resample.
+- The crank only turns forward, at most two turns a second. The dial does not move while a sheet is in the rollers. The dial gaps (2.6 mm down to 0.6 mm in nine settings) are unmeasured guesses.
+- The sheet node moves so that row 0 is `fed` past the roller line, and the edge grab converts the pointer hit into the sheet's local space. A sheet in the rollers cannot be lifted, and the crank does not turn while the sheet is lifted.
+- The step 5 check is `check.sh roller` and `check.sh sim`; the crank feel is judged by play.
