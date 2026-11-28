@@ -8,6 +8,12 @@ extends RefCounted
 ## Index of a cell: row * width_cells + column. Units are meters and seconds.
 ## Moisture is 1.0 for fresh dough and 0.0 for fully dry dough.
 
+## Below this moisture the white flour pattern shows. It must be above BOND_MOISTURE:
+## the player sees the pattern before folds stop bonding (PRODUCT.md section 3).
+const WHITE_PATTERN_MOISTURE := 0.8
+## Below this moisture an edge cell starts to crack. Edges dry faster, so this is the
+## early warning to finish the sheet: it shows while the center still bonds.
+const CRACK_MOISTURE := 0.75
 ## Moisture at or above this value lets two layers bond when folded.
 const BOND_MOISTURE := 0.7
 ## Moisture lost per second on the open bench. Tuning value, not measured.

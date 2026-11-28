@@ -9,6 +9,11 @@ const EPSILON := 1e-5
 
 
 func run(_tree: SceneTree) -> void:
+	expect(
+		SheetModel.WHITE_PATTERN_MOISTURE > SheetModel.BOND_MOISTURE,
+		"the white pattern shows before folds stop bonding"
+	)
+	_edges_crack_before_center_stops_bonding()
 	_roll_keeps_volume()
 	_roll_uneven_sheet_keeps_volume()
 	_roll_sets_gap_thickness_and_length()
@@ -88,6 +93,23 @@ func _dry_only_lowers_moisture() -> void:
 		previous = sheet.moisture.duplicate()
 	expect(lowered, "moisture never rises and never goes below zero")
 	expect(_all_equal(sheet.moisture, 0.0), "a long wait dries the sheet fully")
+
+
+## The cracked edge is the warning to finish. It must appear while a fold in the
+## center still bonds, or the player gets no warning before the fold fails.
+func _edges_crack_before_center_stops_bonding() -> void:
+	var sheet := _fresh()
+	var edge := sheet.index(0, 4)
+	var center := sheet.index(5, 4)
+	var steps := 0
+	while sheet.moisture[edge] >= SheetModel.CRACK_MOISTURE and steps < 10000:
+		sheet.dry(1.0, false)
+		steps += 1
+	expect(sheet.moisture[edge] < SheetModel.CRACK_MOISTURE, "the edge reaches the crack stage")
+	expect(
+		sheet.moisture[center] >= SheetModel.BOND_MOISTURE,
+		"the center still bonds when the edge starts to crack"
+	)
 
 
 func _cover_slows_drying() -> void:
