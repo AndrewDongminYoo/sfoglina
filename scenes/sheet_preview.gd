@@ -1,13 +1,16 @@
 extends Node3D
 
-## Step 3 preview: one sheet on a bench, a fixed oblique camera, and a debug panel.
+## Preview: one sheet on a bench, a fixed oblique camera, and a debug panel.
+## Press on the sheet and drag up to lift it; release to put it down.
 ##
 ## Capture mode renders one frame to a PNG and quits. User arguments:
 ##   --capture=<path>    write the PNG and quit
 ##   --moisture=<value>  set every cell to this moisture
 ##   --dry-seconds=<s>   dry the sheet on the open bench (edges dry faster)
-##   --fold             fold the sheet in half
+##   --fold              fold the sheet in half
+##   --lift=<meters>     hold the far edge at this height and let the sheet settle
 ##   --closeup           move the camera to the sheet edge
+##   --side              look at the sheet from the side
 
 const COLUMNS := 16
 const ROWS := 24
@@ -16,11 +19,21 @@ const START_THICKNESS := 0.003
 const ROLL_STEP := 0.0005
 const CAPTURE_FRAMES := 8
 const DRY_STEP_SECONDS := 120
+## Grid steps to let the sheet settle after it is put down.
+const SETTLE_FRAMES := 90
+const LIFT_SETTLE_STEPS := 360
+const GRID_STEP := 1.0 / 60.0
+## A press farther than this from every outline node misses the sheet.
+const GRAB_REACH := 0.015
+const LIFT_PER_PIXEL := 0.0003
 
 var _sheet_mesh := SheetMesh.new()
 var _camera := Camera3D.new()
 var _moisture_slider := HSlider.new()
 var _moisture_label := Label.new()
+var _holding := false
+var _grab_mouse_y := 0.0
+var _settle_frames_left := 0
 
 
 func _ready() -> void:
@@ -34,11 +47,17 @@ func _ready() -> void:
 		_dry(float(options["dry-seconds"]))
 	if options.has("fold"):
 		_fold()
+	if options.has("lift"):
+		_sheet_mesh.grid.lift_edge(float(options["lift"]), LIFT_SETTLE_STEPS)
+		_sheet_mesh.redraw()
 	if options.has("closeup"):
 		# The sheet edge is a few centimeters away, closer than the default near plane.
 		_camera.near = 0.001
 		_camera.position = Vector3(0.0, 0.012, 0.06)
 		_camera.look_at(Vector3(0.0, 0.003, 0.03))
+	if options.has("side"):
+		_camera.position = Vector3(0.24, 0.04, -0.01)
+		_camera.look_at(Vector3(0.0, 0.012, -0.01))
 	if options.has("capture"):
 		_capture(String(options["capture"]))
 
@@ -115,6 +134,7 @@ func _build_panel() -> void:
 
 
 func _reset() -> void:
+	_holding = false
 	_sheet_mesh.set_sheet(SheetModel.create(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0))
 	_moisture_slider.set_value_no_signal(1.0)
 	_update_label()
@@ -142,12 +162,61 @@ func _roll() -> void:
 	for value in _sheet_mesh.sheet.thickness:
 		thickest = maxf(thickest, value)
 	_sheet_mesh.sheet.roll(maxf(ROLL_STEP, thickest - ROLL_STEP))
+	# A rebuilt grid has new node indices, so any held nodes are let go.
+	_holding = false
 	_sheet_mesh.rebuild()
 
 
 func _fold() -> void:
 	_sheet_mesh.sheet.fold(_sheet_mesh.sheet.length_cells / 2)
+	_holding = false
 	_sheet_mesh.rebuild()
+
+
+## The grid runs only while the sheet is held or settling, which keeps an idle
+## frame free. One step and one redraw cost about 10 ms on the longest sheet.
+## The step length is fixed, so a slow frame does not change the stiffness.
+func _physics_process(_delta: float) -> void:
+	if not _holding and _settle_frames_left <= 0:
+		return
+	_settle_frames_left -= 1
+	_sheet_mesh.grid.step(GRID_STEP)
+	_sheet_mesh.redraw()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_grab(event.position)
+		else:
+			_release()
+	elif event is InputEventMouseMotion and _holding:
+		var lift: float = (_grab_mouse_y - event.position.y) * LIFT_PER_PIXEL
+		_sheet_mesh.grid.set_lift(lift)
+
+
+## Hold the sheet edge nearest the pointer on the bench plane. SagGrid bends the
+## sheet across that edge only and caps the lift height.
+func _grab(screen_position: Vector2) -> void:
+	var origin := _camera.project_ray_origin(screen_position)
+	var direction := _camera.project_ray_normal(screen_position)
+	if absf(direction.y) < 1e-6:
+		return
+	var hit := origin + direction * (-origin.y / direction.y)
+	var edge := _sheet_mesh.grid.nearest_edge(Vector2(hit.x, hit.z), GRAB_REACH)
+	if edge < 0:
+		return
+	_sheet_mesh.grid.hold_edge(edge)
+	_holding = true
+	_grab_mouse_y = screen_position.y
+
+
+func _release() -> void:
+	if not _holding:
+		return
+	_holding = false
+	_sheet_mesh.grid.release()
+	_settle_frames_left = SETTLE_FRAMES
 
 
 func _update_label() -> void:
