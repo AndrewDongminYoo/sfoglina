@@ -1,0 +1,197 @@
+class_name SheetModel
+extends RefCounted
+
+## The only owner of dough sheet state. Renderers, the sag grid and fold animations
+## read this model; they never keep their own copy of thickness or moisture.
+##
+## The grid is `width_cells` columns across and `length_cells` rows along the sheet.
+## Index of a cell: row * width_cells + column. Units are meters and seconds.
+## Moisture is 1.0 for fresh dough and 0.0 for fully dry dough.
+
+## Moisture at or above this value lets two layers bond when folded.
+const BOND_MOISTURE := 0.7
+## Moisture lost per second on the open bench. Tuning value, not measured.
+const DRY_RATE := 1.0 / 600.0
+## Fraction of DRY_RATE that applies under the dough cover.
+const COVER_FACTOR := 0.1
+## Edge cells dry this many times faster than inner cells.
+const EDGE_FACTOR := 1.5
+
+var width_cells: int
+var length_cells: int
+## Cell size across the sheet. Constant.
+var cell_width: float
+## Cell size along the sheet. Rolling rounds the row count, so this stays near
+## cell_width but is not exactly equal to it.
+var cell_length: float
+var thickness: PackedFloat32Array
+var moisture: PackedFloat32Array
+## 1 where layers did not bond in a fold, 0 elsewhere.
+var laminated: PackedByteArray
+
+
+static func create(
+	columns: int, rows: int, cell_size: float, start_thickness: float, start_moisture: float
+) -> SheetModel:
+	var sheet := SheetModel.new()
+	sheet.width_cells = columns
+	sheet.length_cells = rows
+	sheet.cell_width = cell_size
+	sheet.cell_length = cell_size
+	var count := columns * rows
+	sheet.thickness.resize(count)
+	sheet.thickness.fill(start_thickness)
+	sheet.moisture.resize(count)
+	sheet.moisture.fill(start_moisture)
+	sheet.laminated.resize(count)
+	sheet.laminated.fill(0)
+	return sheet
+
+
+func index(row: int, column: int) -> int:
+	return row * width_cells + column
+
+
+func length() -> float:
+	return length_cells * cell_length
+
+
+func volume() -> float:
+	var total := 0.0
+	for value in thickness:
+		total += value
+	return total * cell_width * cell_length
+
+
+## One pass through the roller at `gap`. Cells thicker than the gap come out at the
+## gap thickness, and the sheet gets longer so that the volume stays the same.
+## Width does not change.
+func roll(gap: float) -> void:
+	if _max_thickness() <= gap:
+		return
+	var row_lengths := PackedFloat32Array()
+	row_lengths.resize(length_cells)
+	var new_thickness := PackedFloat32Array()
+	new_thickness.resize(thickness.size())
+	var total_length := 0.0
+	for row in length_cells:
+		var before := 0.0
+		var after := 0.0
+		for column in width_cells:
+			var i := index(row, column)
+			before += thickness[i]
+			new_thickness[i] = minf(thickness[i], gap)
+			after += new_thickness[i]
+		row_lengths[row] = cell_length * before / after
+		total_length += row_lengths[row]
+	_resample_rows(new_thickness, row_lengths, total_length)
+
+
+## Lose moisture for `seconds` on the bench. Under the cover, drying is slower.
+func dry(seconds: float, covered: bool) -> void:
+	var rate := DRY_RATE * (COVER_FACTOR if covered else 1.0)
+	for row in length_cells:
+		for column in width_cells:
+			var i := index(row, column)
+			var factor := EDGE_FACTOR if _is_edge(row, column) else 1.0
+			moisture[i] = maxf(0.0, moisture[i] - rate * factor * seconds)
+
+
+## Fold the sheet along the line between rows `at_row - 1` and `at_row`.
+## Rows from `at_row` on turn over onto the rows before it. Where two layers meet,
+## thickness adds. If either layer is below BOND_MOISTURE, the layers do not bond
+## and the cell is marked laminated. Row 0 of the result is the edge farthest from
+## the fold line.
+func fold(at_row: int) -> void:
+	assert(at_row > 0 and at_row < length_cells, "fold line must be inside the sheet")
+	var base_rows := at_row
+	var flap_rows := length_cells - at_row
+	var rows := maxi(base_rows, flap_rows)
+	var new_thickness := PackedFloat32Array()
+	var new_moisture := PackedFloat32Array()
+	var new_laminated := PackedByteArray()
+	new_thickness.resize(rows * width_cells)
+	new_moisture.resize(rows * width_cells)
+	new_laminated.resize(rows * width_cells)
+	for new_row in rows:
+		var distance := rows - 1 - new_row
+		var base_row := at_row - 1 - distance
+		var flap_row := at_row + distance
+		for column in width_cells:
+			var out := new_row * width_cells + column
+			if distance < base_rows and distance < flap_rows:
+				var a := index(base_row, column)
+				var b := index(flap_row, column)
+				var total := thickness[a] + thickness[b]
+				var bonded := minf(moisture[a], moisture[b]) >= BOND_MOISTURE
+				new_thickness[out] = total
+				new_moisture[out] = (
+					(moisture[a] * thickness[a] + moisture[b] * thickness[b]) / total
+				)
+				var was_laminated := laminated[a] == 1 or laminated[b] == 1
+				new_laminated[out] = 1 if was_laminated or not bonded else 0
+			else:
+				var only := index(base_row if distance < base_rows else flap_row, column)
+				new_thickness[out] = thickness[only]
+				new_moisture[out] = moisture[only]
+				new_laminated[out] = laminated[only]
+	length_cells = rows
+	thickness = new_thickness
+	moisture = new_moisture
+	laminated = new_laminated
+
+
+func _max_thickness() -> float:
+	var result := 0.0
+	for value in thickness:
+		result = maxf(result, value)
+	return result
+
+
+func _is_edge(row: int, column: int) -> bool:
+	return row == 0 or row == length_cells - 1 or column == 0 or column == width_cells - 1
+
+
+## Rebuild the rows on a regular grid after each source row got its own length.
+## Each new row takes the state of the source row under its center. Thickness is
+## then scaled by the rounding error, so the volume is exact.
+func _resample_rows(
+	source_thickness: PackedFloat32Array, row_lengths: PackedFloat32Array, total_length: float
+) -> void:
+	var source_volume := 0.0
+	for row in length_cells:
+		for column in width_cells:
+			source_volume += source_thickness[index(row, column)] * row_lengths[row]
+	source_volume *= cell_width
+	var rows := maxi(1, roundi(total_length / cell_width))
+	var new_cell_length := total_length / rows
+	var new_thickness := PackedFloat32Array()
+	var new_moisture := PackedFloat32Array()
+	var new_laminated := PackedByteArray()
+	new_thickness.resize(rows * width_cells)
+	new_moisture.resize(rows * width_cells)
+	new_laminated.resize(rows * width_cells)
+	var source_row := 0
+	var source_end := row_lengths[0]
+	var resampled_volume := 0.0
+	for new_row in rows:
+		var center := (new_row + 0.5) * new_cell_length
+		while center > source_end and source_row < length_cells - 1:
+			source_row += 1
+			source_end += row_lengths[source_row]
+		for column in width_cells:
+			var src := index(source_row, column)
+			var out := new_row * width_cells + column
+			new_thickness[out] = source_thickness[src]
+			new_moisture[out] = moisture[src]
+			new_laminated[out] = laminated[src]
+			resampled_volume += source_thickness[src]
+	resampled_volume *= cell_width * new_cell_length
+	var correction := source_volume / resampled_volume
+	for i in new_thickness.size():
+		new_thickness[i] *= correction
+	length_cells = rows
+	cell_length = new_cell_length
+	thickness = new_thickness
+	moisture = new_moisture
+	laminated = new_laminated

@@ -1,7 +1,145 @@
 extends "res://tests/harness.gd"
 
-## Step 1 placeholder. Step 2 replaces it with SheetModel checks.
+## SheetModel rules: rolling keeps volume, drying only lowers moisture, the cover
+## slows drying, and a fold bonds wet layers but leaves dry layers laminated.
+
+const CELL := 0.01
+const START_THICKNESS := 0.004
+const EPSILON := 1e-5
 
 
 func run(_tree: SceneTree) -> void:
-	expect(Engine.get_version_info().major == 4, "engine major version is 4")
+	_roll_keeps_volume()
+	_roll_uneven_sheet_keeps_volume()
+	_roll_sets_gap_thickness_and_length()
+	_roll_wider_than_sheet_changes_nothing()
+	_dry_only_lowers_moisture()
+	_cover_slows_drying()
+	_edges_dry_faster()
+	_wet_fold_bonds()
+	_dry_fold_laminates()
+	_uneven_fold_keeps_single_layer_rows()
+	_laminated_survives_rolling()
+
+
+func _fresh(rows: int = 10) -> SheetModel:
+	return SheetModel.create(8, rows, CELL, START_THICKNESS, 1.0)
+
+
+## Relative comparison: sheet values are millimeters and cubic centimeters, so an
+## absolute tolerance would accept large errors.
+func _close(a: float, b: float) -> bool:
+	return absf(a - b) <= maxf(1e-12, EPSILON * maxf(absf(a), absf(b)))
+
+
+func _all_equal(values: PackedFloat32Array, expected: float) -> bool:
+	for value in values:
+		if not _close(value, expected):
+			return false
+	return true
+
+
+func _roll_keeps_volume() -> void:
+	var sheet := _fresh(7)
+	var before := sheet.volume()
+	for gap in [0.003, 0.0021, 0.0013, 0.0009]:
+		sheet.roll(gap)
+		expect(_close(sheet.volume(), before), "roll to %s keeps volume" % gap)
+
+
+## Rows of one and two layers get different lengths, so the row count is rounded and
+## the resample has to correct thickness.
+func _roll_uneven_sheet_keeps_volume() -> void:
+	var sheet := _fresh(11)
+	sheet.fold(4)
+	var before := sheet.volume()
+	sheet.roll(0.0055)
+	expect(_close(sheet.volume(), before), "rolling a partly folded sheet keeps volume")
+	sheet.roll(0.003)
+	expect(_close(sheet.volume(), before), "a second pass keeps volume")
+
+
+func _roll_sets_gap_thickness_and_length() -> void:
+	var sheet := _fresh()
+	var before_length := sheet.length()
+	sheet.roll(0.002)
+	expect(_all_equal(sheet.thickness, 0.002), "every cell comes out at the gap")
+	expect(_close(sheet.length(), before_length * 2.0), "length doubles when thickness halves")
+	expect(sheet.length_cells == 20, "row count follows the new length")
+	expect(sheet.moisture.size() == sheet.thickness.size(), "moisture grid matches thickness")
+
+
+func _roll_wider_than_sheet_changes_nothing() -> void:
+	var sheet := _fresh()
+	sheet.roll(0.005)
+	expect(sheet.length_cells == 10, "a wide gap keeps the row count")
+	expect(_all_equal(sheet.thickness, START_THICKNESS), "a wide gap keeps thickness")
+
+
+func _dry_only_lowers_moisture() -> void:
+	var sheet := _fresh()
+	var previous := sheet.moisture.duplicate()
+	var lowered := true
+	for step in 50:
+		sheet.dry(30.0, false)
+		for i in sheet.moisture.size():
+			if sheet.moisture[i] > previous[i] or sheet.moisture[i] < 0.0:
+				lowered = false
+		previous = sheet.moisture.duplicate()
+	expect(lowered, "moisture never rises and never goes below zero")
+	expect(_all_equal(sheet.moisture, 0.0), "a long wait dries the sheet fully")
+
+
+func _cover_slows_drying() -> void:
+	var open := _fresh()
+	var covered := _fresh()
+	open.dry(120.0, false)
+	covered.dry(120.0, true)
+	var center := open.index(5, 4)
+	expect(covered.moisture[center] > open.moisture[center], "the cover keeps more moisture")
+
+
+func _edges_dry_faster() -> void:
+	var sheet := _fresh()
+	sheet.dry(120.0, false)
+	expect(
+		sheet.moisture[sheet.index(0, 4)] < sheet.moisture[sheet.index(5, 4)],
+		"an edge cell is drier than a center cell"
+	)
+
+
+func _wet_fold_bonds() -> void:
+	var sheet := _fresh()
+	var before := sheet.volume()
+	sheet.fold(5)
+	expect(sheet.length_cells == 5, "an even fold halves the rows")
+	expect(_all_equal(sheet.thickness, START_THICKNESS * 2.0), "wet layers add thickness")
+	expect(sheet.laminated.count(1) == 0, "wet layers bond")
+	expect(_close(sheet.volume(), before), "fold keeps volume")
+
+
+func _dry_fold_laminates() -> void:
+	var sheet := SheetModel.create(8, 10, CELL, START_THICKNESS, SheetModel.BOND_MOISTURE - 0.1)
+	var before := sheet.volume()
+	sheet.fold(5)
+	expect(sheet.laminated.count(1) == sheet.laminated.size(), "dry layers stay laminated")
+	expect(_all_equal(sheet.thickness, START_THICKNESS * 2.0), "dry layers still stack")
+	expect(_close(sheet.volume(), before), "dry fold keeps volume")
+
+
+func _uneven_fold_keeps_single_layer_rows() -> void:
+	var sheet := _fresh()
+	sheet.fold(3)
+	expect(sheet.length_cells == 7, "a fold near one end keeps the longer side")
+	expect(_close(sheet.thickness[sheet.index(0, 0)], START_THICKNESS), "far rows are one layer")
+	expect(
+		_close(sheet.thickness[sheet.index(6, 0)], START_THICKNESS * 2.0),
+		"rows at the fold are two layers"
+	)
+
+
+func _laminated_survives_rolling() -> void:
+	var sheet := SheetModel.create(8, 10, CELL, START_THICKNESS, SheetModel.BOND_MOISTURE - 0.1)
+	sheet.fold(5)
+	sheet.roll(START_THICKNESS)
+	expect(sheet.laminated.count(1) == sheet.laminated.size(), "rolling does not heal lamination")
