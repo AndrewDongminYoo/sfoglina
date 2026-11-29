@@ -81,7 +81,7 @@ func _reset() -> void:
 	_clock_elapsed = 0.0
 	_clock_button.set_pressed_no_signal(false)
 	for i in 2:
-		var sheet := SheetModel.create(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
+		var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 		if i == 1:
 			sheet.dry(SAMPLE_AGE, false)
 		_samples[i].set_sheet(sheet)

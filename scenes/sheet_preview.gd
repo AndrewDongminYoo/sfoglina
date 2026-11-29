@@ -21,6 +21,7 @@ extends Node3D
 ##   --dial=<steps>      turn the dial this many settings thinner first
 ##   --crank=<radians>   turn the crank this far at the current dial setting
 ##   --feed-again=<frames>  start "Feed again" and run this many animation frames
+##   --knead-passes=<n>  finish the first pass, then fold, feed again, and pass n times
 ##   --lift=<meters>     take the sheet out onto the bench, hold its front edge at
 ##                       this height and let it settle
 ##   --closeup           move the camera to the hanging sheet
@@ -98,6 +99,14 @@ func _ready() -> void:
 		_roller.turn_dial(int(options["dial"]))
 	if options.has("crank"):
 		_crank_now(float(options["crank"]))
+	if options.has("knead-passes"):
+		_finish_pass_now()
+		for fold_pass in int(options["knead-passes"]):
+			_fold()
+			_feed_again()
+			while _feed_frames_left > 0:
+				_frame()
+			_finish_pass_now()
 	if options.has("feed-again"):
 		_feed_again()
 		for frame in int(options["feed-again"]):
@@ -219,7 +228,7 @@ func _reset() -> void:
 	_holding = false
 	_cranking = false
 	_feed_frames_left = 0
-	var sheet := SheetModel.create(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
+	var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 	_roller = RollerModel.new(sheet)
 	_sheet_mesh.set_sheet(sheet)
 	_insert(_sheet_mesh)
@@ -322,6 +331,17 @@ func _crank_now(angle: float) -> void:
 		_roller.crank(minf(left, per_frame))
 		_frame()
 		left -= per_frame
+	_place_sheet()
+
+
+## Crank until the current pass is through, for capture mode.
+func _finish_pass_now() -> void:
+	var passes := _roller.passes
+	var frames := 0
+	while _roller.passes == passes and frames < 20000:
+		_roller.crank(RollerModel.MAX_CRANK_SPEED * GRID_STEP)
+		_frame()
+		frames += 1
 	_place_sheet()
 
 

@@ -27,6 +27,10 @@ func _state_image_mirrors_model() -> void:
 	expect(absf(image.get_pixel(0, 0).r - 1.0) <= 1.0 / 255.0, "other cells keep their moisture")
 	expect(image.get_pixel(1, 2).g == 0.0, "green is zero for a bonded cell")
 	expect(image.get_pixel(1, 2).b == 0.0, "blue is zero for a whole cell")
+	sheet.kneading[sheet.index(4, 3)] = 0.6
+	image = SheetVisual.build_state_image(sheet)
+	expect(absf(image.get_pixel(3, 4).a - 0.6) <= 1.0 / 255.0, "alpha is the cell kneading")
+	expect(image.get_pixel(0, 0).a == 0.0, "other cells keep their kneading")
 	sheet.moisture[sheet.index(3, 2)] = 0.5
 	sheet.bend(PackedInt32Array([sheet.index(3, 2)]), 100.0)
 	image = SheetVisual.build_state_image(sheet)

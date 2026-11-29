@@ -36,6 +36,7 @@ Finish a pass before switching sheets or folding.
 The clock is frozen by default for repeatable comparison; the clock toggle enables real-time bench drying between passes.
 A is fresh and B has 840 seconds of simulated bench drying; the experiment hides these state labels.
 Both must still fold and roll, while B resists cranking and sags less.
+Both start as a hand-made lump: mottled white and yellow, with flour specks and a lumpy surface. The first pass and one or two fold passes at setting 0 or 1 knead the sheet; the pattern fades and is gone when it is fully kneaded. A kneaded sheet springs back about 2% shorter after a pass. Kneading does not change sag or crank load.
 Moisture grip and load values are experimental tuning, not measurements.
 
 ## Rules
