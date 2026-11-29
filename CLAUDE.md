@@ -6,6 +6,7 @@ The product brief is `PRODUCT.md`. The current work is experiment 1, planned in 
 ## Commands
 
 ```bash
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
@@ -16,6 +17,7 @@ trunk check
 ```
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
+`check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`, and CI runs it on Linux with the pinned Godot version.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
 
 ## Play experiment 1
