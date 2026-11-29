@@ -20,6 +20,7 @@ func run(_tree: SceneTree) -> void:
 	_roll_never_leaves_cells_above_gap()
 	_repeated_roll_is_a_no_op()
 	_progressive_roll_matches_full_pass()
+	_progressive_roll_of_a_kneaded_sheet()
 	_partial_roll_leaves_the_rest()
 	expect(
 		SheetModel.BRITTLE_MOISTURE < SheetModel.BOND_MOISTURE,
@@ -44,6 +45,143 @@ func run(_tree: SceneTree) -> void:
 	_uneven_fold_keeps_single_layer_rows()
 	_reverse_rows_turns_the_sheet_around()
 	_laminated_survives_rolling()
+	_kneading_follows_pressed_thickness()
+	_hand_made_sheet_kneads_in_one_or_two_folds()
+	_ladder_without_folds_leaves_traces()
+	_kneading_follows_fold_and_reverse()
+	_springback_shortens_a_kneaded_sheet()
+
+
+## A hand-made lump as the scenes use it: 8 mm, 16 x 12 cells of 5 mm.
+func _hand_made() -> SheetModel:
+	return SheetModel.create_hand_made(16, 12, 0.005, 0.008, 1.0)
+
+
+func _mean(values: PackedFloat32Array) -> float:
+	var total := 0.0
+	for value in values:
+		total += value
+	return total / values.size()
+
+
+func _least(values: PackedFloat32Array) -> float:
+	var result := INF
+	for value in values:
+		result = minf(result, value)
+	return result
+
+
+## A pass kneads each cell in proportion to the thickness it presses out. A folded
+## sheet is twice as thick, so a fold pass kneads far more than a ladder pass.
+func _kneading_follows_pressed_thickness() -> void:
+	var sheet := SheetModel.create(4, 4, 0.005, 0.008, 1.0, SheetModel.HAND_KNEADED)
+	sheet.roll(RollerModel.GAPS[0])
+	var expected := SheetModel.HAND_KNEADED + SheetModel.KNEAD_PER_METER * (0.008 - 0.0048)
+	expect(
+		_all_equal(sheet.kneading, expected),
+		"the first pass kneads by the 3.2 mm it presses out (%.3f)" % _mean(sheet.kneading)
+	)
+	var folded := SheetModel.create(4, 4, 0.005, 0.008, 1.0)
+	folded.roll(RollerModel.GAPS[0])
+	var ladder := SheetModel.create(4, 4, 0.005, 0.008, 1.0)
+	ladder.roll(RollerModel.GAPS[0])
+	var start := _mean(folded.kneading)
+	folded.fold(folded.length_cells / 2)
+	folded.roll(RollerModel.GAPS[0])
+	ladder.roll(RollerModel.GAPS[2])
+	var fold_gain := _mean(folded.kneading) - start
+	var ladder_gain := _mean(ladder.kneading) - start
+	print("kneading gain: fold pass %.3f, ladder pass %.3f" % [fold_gain, ladder_gain])
+	expect(
+		fold_gain > ladder_gain * 2.0,
+		"a fold pass kneads far more than a ladder pass (%.3f vs %.3f)" % [fold_gain, ladder_gain]
+	)
+
+
+## The usual start: one pass at the widest setting, then fold passes there. One or
+## two fold passes knead every cell fully, flour pockets included.
+func _hand_made_sheet_kneads_in_one_or_two_folds() -> void:
+	var sheet := _hand_made()
+	expect(_least(sheet.kneading) < SheetModel.HAND_KNEADED, "a hand-made lump has flour pockets")
+	sheet.roll(RollerModel.GAPS[0])
+	var after_first := _least(sheet.kneading)
+	var means := [_mean(sheet.kneading)]
+	for fold_pass in 2:
+		sheet.fold(sheet.length_cells / 2)
+		sheet.reverse_rows()
+		sheet.roll(RollerModel.GAPS[0])
+		means.append(_mean(sheet.kneading))
+	print(
+		(
+			"kneading: first pass mean %.3f least %.3f, one fold %.3f, two folds %.3f least %.3f"
+			% [means[0], after_first, means[1], means[2], _least(sheet.kneading)]
+		)
+	)
+	expect(after_first < 1.0, "one pass alone does not finish the kneading")
+	expect(means[1] > 0.97, "one fold pass kneads nearly every cell (%.3f)" % means[1])
+	expect(
+		_least(sheet.kneading) == 1.0,
+		"two fold passes knead every cell, pockets included (%.3f)" % _least(sheet.kneading)
+	)
+
+
+## Rolling thinner two settings at a time, with no fold, kneads less and leaves the
+## flour pockets as faint traces.
+func _ladder_without_folds_leaves_traces() -> void:
+	var sheet := _hand_made()
+	for setting in [0, 2, 4, 6]:
+		sheet.roll(RollerModel.GAPS[setting])
+	print(
+		(
+			"kneading after the ladder 0-2-4-6: mean %.3f least %.3f"
+			% [_mean(sheet.kneading), _least(sheet.kneading)]
+		)
+	)
+	expect(_least(sheet.kneading) < 1.0, "the ladder without folds leaves traces")
+	expect(_mean(sheet.kneading) > SheetModel.HAND_KNEADED, "the ladder still kneads")
+
+
+## Kneading moves with its cell: a fold takes the thickness-weighted mean of the two
+## layers, and turning the sheet around reverses the rows.
+func _kneading_follows_fold_and_reverse() -> void:
+	var sheet := SheetModel.create(1, 4, CELL, START_THICKNESS, 1.0)
+	sheet.kneading = PackedFloat32Array([0.1, 0.2, 0.3, 0.4])
+	sheet.thickness[3] = START_THICKNESS * 2.0
+	sheet.reverse_rows()
+	expect(
+		sheet.kneading == PackedFloat32Array([0.4, 0.3, 0.2, 0.1]),
+		"reversing the rows moves kneading"
+	)
+	sheet.reverse_rows()
+	sheet.fold(2)
+	# Row 0 joins source rows 0 and 3 (twice as thick), row 1 joins rows 1 and 2.
+	expect(
+		_close(sheet.kneading[0], (0.1 + 0.4 * 2.0) / 3.0), "a fold weighs kneading by thickness"
+	)
+	expect(_close(sheet.kneading[1], 0.25), "layers of the same thickness average evenly")
+
+
+## A fully kneaded sheet comes out 2% thicker than the gap and that much shorter,
+## with its volume kept; an unkneaded sheet does not spring back. Neither is pressed
+## again by a second pass at the same setting.
+func _springback_shortens_a_kneaded_sheet() -> void:
+	var kneaded := SheetModel.create(8, 10, CELL, START_THICKNESS, 1.0, 1.0)
+	var plain := _fresh()
+	var volume := kneaded.volume()
+	kneaded.roll(0.002)
+	plain.roll(0.002)
+	expect(_close(kneaded.volume(), volume), "springback keeps the volume")
+	expect(
+		_all_equal(kneaded.thickness, 0.002 * 1.02),
+		"a kneaded sheet comes out 2% thicker than the gap"
+	)
+	expect(
+		_close(kneaded.length() * 1.02, plain.length()),
+		"and shorter by the same share (%.4f vs %.4f)" % [kneaded.length(), plain.length()]
+	)
+	expect(_all_equal(plain.thickness, 0.002), "an unkneaded sheet does not spring back")
+	expect(not kneaded.thicker_than(0.002), "a sprung-back sheet needs no second pass")
+	expect(not kneaded.roll(0.002), "a second pass at the same setting changes nothing")
 
 
 func _fresh(rows: int = 10) -> SheetModel:
@@ -130,6 +268,31 @@ func _progressive_roll_matches_full_pass() -> void:
 		"short feeds end within one cell of one pass (%.4f vs %.4f)" % [fed.length(), full.length()]
 	)
 	expect(_thickest(fed) <= 0.0035 * (1.0 + 1e-6), "short feeds leave no cell above the gap")
+
+
+## The crank feeds a pass a few millimeters at a time. With kneading and springback,
+## a row rolled in one short feed must not be pressed again, or knead again, by the
+## next one: short feeds must end like one full pass.
+func _progressive_roll_of_a_kneaded_sheet() -> void:
+	var full := SheetModel.create(8, 10, CELL, START_THICKNESS, 1.0, 0.5)
+	full.roll(0.0035)
+	var fed := SheetModel.create(8, 10, CELL, START_THICKNESS, 1.0, 0.5)
+	var front := 0.0
+	while front < fed.length() + CELL:
+		front += 0.003
+		fed.roll(0.0035, front)
+	var full_mean := 0.0
+	var fed_mean := 0.0
+	for i in full.kneading.size():
+		full_mean += full.kneading[i] / full.kneading.size()
+	for i in fed.kneading.size():
+		fed_mean += fed.kneading[i] / fed.kneading.size()
+	expect(
+		absf(fed_mean - full_mean) < 0.01,
+		"short feeds knead like one pass (%.3f vs %.3f)" % [fed_mean, full_mean]
+	)
+	expect(_close(fed.volume(), full.volume()), "short feeds of a kneaded sheet keep the volume")
+	expect(not fed.thicker_than(0.0035), "after short feeds nothing is left to press")
 
 
 func _brittle(rows: int = 10) -> SheetModel:

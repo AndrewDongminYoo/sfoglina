@@ -35,6 +35,26 @@ const DRY_RATE := 1.0 / 3600.0
 const COVER_FACTOR := 0.1
 ## Edge cells dry this many times faster than inner cells.
 const EDGE_FACTOR := 1.5
+## Kneading gained per meter of thickness a pass presses out of a cell. A folded
+## sheet is twice as thick, so a fold pass kneads far more than a pass of the usual
+## ladder. Tuned so that the first pass (8 to 4.8 mm) and one or two fold passes at
+## the widest setting knead a hand-made sheet fully, flour pockets included, while
+## the ladder 0, 2, 4, 6 without a fold leaves faint traces.
+const KNEAD_PER_METER := 100.0
+## Kneading of a hand-made lump before its first pass, and of its flour pockets.
+const HAND_KNEADED := 0.25
+const POCKET_KNEADED := 0.0
+## Share of cells that start as unmixed flour pockets, placed by a fixed seed so
+## every run and capture is the same.
+const POCKET_SHARE := 0.03
+const POCKET_SEED := 20261130
+## A fully kneaded cell springs back this much thicker after a pass, so its row
+## comes out shorter by the same share; an unkneaded cell does not spring back.
+## A tuning value the user confirmed, to adjust after play.
+const SPRINGBACK := 0.02
+## A cell is pressed only when it is thicker than the gap by more than springback,
+## so a row that already came through is not pressed again on the next feed.
+const PRESS_MARGIN := (1.0 + SPRINGBACK) * (1.0 + 1e-6)
 
 var width_cells: int
 var length_cells: int
@@ -47,6 +67,8 @@ var thickness: PackedFloat32Array
 var moisture: PackedFloat32Array
 ## 1 where layers did not bond in a fold, 0 elsewhere.
 var laminated: PackedByteArray
+## 0 for dough that hand kneading did not finish, 1 for fully kneaded dough.
+var kneading: PackedFloat32Array
 ## Derived cell mask for rendering and bending. Mutations go through the model.
 var broken: PackedByteArray
 ## Exact damage intervals per column in current row coordinates.
@@ -55,7 +77,12 @@ var _damage: Array[PackedVector2Array] = []
 
 
 static func create(
-	columns: int, rows: int, cell_size: float, start_thickness: float, start_moisture: float
+	columns: int,
+	rows: int,
+	cell_size: float,
+	start_thickness: float,
+	start_moisture: float,
+	start_kneading: float = 0.0
 ) -> SheetModel:
 	var sheet := SheetModel.new()
 	sheet.width_cells = columns
@@ -69,11 +96,36 @@ static func create(
 	sheet.moisture.fill(start_moisture)
 	sheet.laminated.resize(count)
 	sheet.laminated.fill(0)
+	sheet.kneading.resize(count)
+	sheet.kneading.fill(start_kneading)
 	sheet.broken.resize(count)
 	sheet.broken.fill(0)
 	for column in columns:
 		sheet._damage.append(PackedVector2Array())
 	return sheet
+
+
+## A lump kneaded by hand: firm dough that hand kneading leaves uneven, with a few
+## pockets of flour that did not mix in. The machine finishes the kneading.
+static func create_hand_made(
+	columns: int, rows: int, cell_size: float, start_thickness: float, start_moisture: float
+) -> SheetModel:
+	var sheet := create(columns, rows, cell_size, start_thickness, start_moisture, HAND_KNEADED)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = POCKET_SEED
+	var pockets := maxi(1, roundi(columns * rows * POCKET_SHARE))
+	var placed := 0
+	while placed < pockets:
+		var i := sheet.index(rng.randi_range(1, rows - 2), rng.randi_range(1, columns - 2))
+		if sheet.kneading[i] > POCKET_KNEADED:
+			sheet.kneading[i] = POCKET_KNEADED
+			placed += 1
+	return sheet
+
+
+## True when some cell is thick enough for a pass at `gap` to press it.
+func thicker_than(gap: float) -> bool:
+	return thickest() > gap * PRESS_MARGIN
 
 
 ## Bend the given cells to `curvature` (1/m). Brittle cells whose bending strain
@@ -128,6 +180,10 @@ func thickest() -> float:
 ## 0. Only rows that start before it are rolled, so the crank can feed the sheet a
 ## little at a time; rows already through are at the gap and do not change again.
 ## Brittle cells that the rollers press thinner crumble and break.
+##
+## A pressed cell gains kneading in proportion to the thickness pressed out of it,
+## and springs back by SPRINGBACK times the kneading it had going in: it comes out a
+## little thicker than the gap, and its row a little shorter, with the volume kept.
 ## Returns true when the sheet changed.
 func roll(gap: float, front: float = INF) -> bool:
 	var row_lengths := PackedFloat32Array()
@@ -144,11 +200,13 @@ func roll(gap: float, front: float = INF) -> bool:
 			for column in width_cells:
 				var i := index(row, column)
 				before += thickness[i]
-				new_thickness[i] = minf(thickness[i], gap)
+				if thickness[i] > gap * PRESS_MARGIN:
+					new_thickness[i] = gap * (1.0 + SPRINGBACK * kneading[i])
+					kneading[i] = minf(1.0, kneading[i] + KNEAD_PER_METER * (thickness[i] - gap))
+					if _breaks(i):
+						_record_break(i)
+						cracked = true
 				after += new_thickness[i]
-				if new_thickness[i] < thickness[i] and _breaks(i):
-					_record_break(i)
-					cracked = true
 			if after < before:
 				row_lengths[row] = cell_length * before / after
 				thinned = true
@@ -186,9 +244,11 @@ func fold(at_row: int) -> void:
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
+	var new_kneading := PackedFloat32Array()
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
+	new_kneading.resize(rows * width_cells)
 	for new_row in rows:
 		var distance := rows - 1 - new_row
 		var base_row := at_row - 1 - distance
@@ -206,16 +266,21 @@ func fold(at_row: int) -> void:
 				)
 				var was_laminated := laminated[a] == 1 or laminated[b] == 1
 				new_laminated[out] = 1 if was_laminated or not bonded else 0
+				new_kneading[out] = (
+					(kneading[a] * thickness[a] + kneading[b] * thickness[b]) / total
+				)
 			else:
 				var only := index(base_row if distance < base_rows else flap_row, column)
 				new_thickness[out] = thickness[only]
 				new_moisture[out] = moisture[only]
 				new_laminated[out] = laminated[only]
+				new_kneading[out] = kneading[only]
 	_fold_damage(at_row, rows)
 	length_cells = rows
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	kneading = new_kneading
 	_refresh_broken()
 
 
@@ -227,9 +292,11 @@ func reverse_rows() -> void:
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
+	var new_kneading := PackedFloat32Array()
 	new_thickness.resize(thickness.size())
 	new_moisture.resize(moisture.size())
 	new_laminated.resize(laminated.size())
+	new_kneading.resize(kneading.size())
 	for row in length_cells:
 		for column in width_cells:
 			var from := index(length_cells - 1 - row, column)
@@ -237,9 +304,11 @@ func reverse_rows() -> void:
 			new_thickness[to] = thickness[from]
 			new_moisture[to] = moisture[from]
 			new_laminated[to] = laminated[from]
+			new_kneading[to] = kneading[from]
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	kneading = new_kneading
 	for column in width_cells:
 		for i in _damage[column].size():
 			var span := _damage[column][i]
@@ -269,9 +338,11 @@ func _resample_rows(
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
+	var new_kneading := PackedFloat32Array()
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
+	new_kneading.resize(rows * width_cells)
 	var source_row := 0
 	var source_end := row_lengths[0]
 	var resampled_volume := 0.0
@@ -286,6 +357,7 @@ func _resample_rows(
 			new_thickness[out] = source_thickness[src]
 			new_moisture[out] = moisture[src]
 			new_laminated[out] = laminated[src]
+			new_kneading[out] = kneading[src]
 			resampled_volume += source_thickness[src]
 	_stretch_damage(row_lengths, total_length, rows)
 	new_cell_length = source_volume / (resampled_volume * cell_width)
@@ -294,6 +366,7 @@ func _resample_rows(
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	kneading = new_kneading
 	_refresh_broken()
 
 

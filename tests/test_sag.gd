@@ -38,6 +38,7 @@ func run(_tree: SceneTree) -> void:
 			_lift_to_cap_and_release(edge, rolled, 1)
 	_lift_is_capped()
 	_drying_sheet_lifts_off_further()
+	_kneading_leaves_sag()
 	_thicker_sheet_lifts_off_further()
 	_lifting_breaks_only_brittle_dough()
 	_fed_sheet_hangs_and_lands()
@@ -138,6 +139,20 @@ func _drying_sheet_lifts_off_further() -> void:
 	expect(
 		b - a >= VISIBLE_MARGIN,
 		"a sheet at the white-pattern stage lifts off visibly further (%.4f vs %.4f)" % [b, a]
+	)
+
+
+## Sag follows thickness and moisture, not kneading: a sheet that holds too much
+## water sags, not a sheet that is less kneaded (the user, 2026-11-29).
+func _kneading_leaves_sag() -> void:
+	var lengths := PackedFloat32Array()
+	for kneading in [0.0, 1.0]:
+		var grid := SagGrid.new(SheetModel.create(16, 24, CELL, THICKNESS, 1.0, kneading))
+		grid.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+		lengths.append(grid.lift_off_length())
+	expect(
+		lengths[0] == lengths[1],
+		"kneading does not change sag (%.4f vs %.4f)" % [lengths[0], lengths[1]]
 	)
 
 
