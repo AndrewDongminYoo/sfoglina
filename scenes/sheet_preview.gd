@@ -494,3 +494,4 @@ func _capture(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("CAPTURED: %s" % path)
+	get_tree().quit(0)
