@@ -14,16 +14,23 @@ extends RefCounted
 
 
 ## One pixel per cell. R is moisture, G is 1 for a laminated cell, B is 1 for a
-## broken cell.
+## broken cell, and A is the kneading value.
 static func build_state_image(sheet: SheetModel) -> Image:
-	var image := Image.create_empty(sheet.width_cells, sheet.length_cells, false, Image.FORMAT_RGB8)
+	var image := Image.create_empty(
+		sheet.width_cells, sheet.length_cells, false, Image.FORMAT_RGBA8
+	)
 	for row in sheet.length_cells:
 		for column in sheet.width_cells:
 			var i := sheet.index(row, column)
 			image.set_pixel(
 				column,
 				row,
-				Color(sheet.moisture[i], float(sheet.laminated[i]), float(sheet.broken[i]))
+				Color(
+					sheet.moisture[i],
+					float(sheet.laminated[i]),
+					float(sheet.broken[i]),
+					sheet.kneading[i]
+				)
 			)
 	return image
 

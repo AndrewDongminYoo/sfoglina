@@ -67,13 +67,13 @@ func in_pass() -> bool:
 	return fed > 0.0
 
 
-## False when nothing is thicker than the gap: the crank then spins the rollers
-## idle and no sheet goes in. Feeding anyway started a pass that changed nothing but
-## locked the dial, and a circular drag rarely stops exactly where a pass ends.
-## Thickness is stored as 32-bit floats, so a cell rolled to the gap can read a hair
-## above it; the comparison has a small tolerance.
+## False when nothing is thick enough for the rollers to press: the crank then spins
+## the rollers idle and no sheet goes in. Feeding anyway started a pass that changed
+## nothing but locked the dial, and a circular drag rarely stops exactly where a pass
+## ends. A kneaded sheet springs back a little thicker than the gap, so the check uses
+## the same margin as SheetModel.roll.
 func can_feed() -> bool:
-	return loaded and (in_pass() or sheet.thickest() > gap() * (1.0 + 1e-6))
+	return loaded and (in_pass() or sheet.thicker_than(gap()))
 
 
 ## Put a sheet that came out back into the top of the machine. The sheet goes in

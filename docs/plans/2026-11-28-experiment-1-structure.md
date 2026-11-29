@@ -152,3 +152,13 @@ The flat-on-bench roller is replaced by a clamped pasta machine, as designed in 
 - While a sheet is in the machine, `SagGrid` runs in feed mode: the part not yet fed lies on a fixed entry path over the back of the machine, the rollers guide the fed part straight down for 12 mm, and the rest hangs free, reaches the bench, and lies down in front. It is still one chain (the strip rule). A stiffer sheet lands further in front of the gap.
 - Lifting is allowed only when the sheet is out of the machine.
 - The camera looks at the machine from the front on the crank side, so the crank orbit shows as a wide ellipse and the knob never goes under the bench.
+
+## Correction (2026-11-30, kneading)
+
+The dough now has a kneading state, as designed in `docs/specs/2026-11-29-dough-kneading-design.md` and planned in `docs/plans/2026-11-30-dough-kneading.md`.
+
+- `SheetModel.kneading` is a per-cell value from 0 to 1 that moves with its cell through roll, fold (thickness-weighted mean), and `reverse_rows`. Both samples start with `SheetModel.create_hand_made`: kneading 0.25 and a few flour pockets at 0, placed by a fixed seed.
+- A pressed cell gains `KNEAD_PER_METER` (100 per meter, 0.1 per millimeter) times the thickness pressed out of it. The first pass and one or two fold passes at setting 0 knead every cell fully; the ladder 0, 2, 4, 6 without a fold leaves faint traces.
+- A pressed cell springs back by 2% times its kneading, so a kneaded sheet comes out slightly thicker than the gap and shorter, with its volume kept. A cell is pressed only when it is thicker than the gap by more than this margin, so a row already through is not pressed again, and the crank still spins idle when nothing is thick enough to press.
+- The shader shows low kneading as white and yellow blotches, flour specks, and a lumpy surface that fade to none at full kneading. Sag and crank load do not read kneading.
+- The two samples start equally unkneaded, so the comparison of fresh and drying dough does not change.

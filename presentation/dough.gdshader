@@ -2,7 +2,7 @@ shader_type spatial;
 
 // Fresh pasta dough. The state texture comes from SheetVisual.build_state_image:
 // R is moisture (1 fresh, 0 dry), G is 1 where a fold did not bond, B is 1 where
-// brittle dough broke.
+// brittle dough broke, A is kneading (0 as hand kneading left it, 1 fully kneaded).
 // No source_color hint on the state: its values are data, not colors.
 uniform sampler2D state : filter_linear, repeat_disable;
 uniform float white_pattern_moisture = 0.8;
@@ -31,6 +31,13 @@ uniform float split_frequency = 250.0;
 uniform float fray_frequency = 1500.0;
 // Noise cells per meter on the edge of a break.
 uniform float break_frequency = 700.0;
+// Dough that hand kneading did not finish: blotches of white flour and deeper egg
+// yellow, specks of flour that did not mix in, and a lumpy surface. All fade out
+// as kneading reaches 1.
+uniform vec3 egg_color : source_color = vec3(0.95, 0.77, 0.36);
+uniform float mottle_scale = 160.0;
+uniform float speck_scale = 2600.0;
+uniform float lump_scale = 380.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -59,10 +66,13 @@ float fbm(vec2 p) {
 }
 
 void fragment() {
-	vec3 cell_state = texture(state, UV).rgb;
+	vec4 cell_state = texture(state, UV);
 	float moisture = cell_state.r;
 	float laminated = cell_state.g;
 	float broken = cell_state.b;
+	// 1 as hand kneading left the dough, 0 once fully kneaded. The ladder without
+	// folds ends near 0.05 on average, so the pattern is still faintly there.
+	float unkneaded = clamp((1.0 - cell_state.a) * 1.4, 0.0, 1.0);
 
 	// Distance to the nearest edge, and the position along that edge, in meters.
 	vec2 from_edge = min(UV, 1.0 - UV) * sheet_size;
@@ -110,8 +120,18 @@ void fragment() {
 
 	float grain = fbm(surface * grain_scale);
 	vec3 dough = dough_color * (0.94 + 0.12 * grain);
+	// Unfinished kneading: white and deep yellow blotches, then lumps that shade
+	// the surface, then loose flour specks on top.
+	float blotch = fbm(surface * mottle_scale);
+	vec3 mottled = mix(egg_color, flour_color, smoothstep(0.38, 0.62, blotch));
+	dough = mix(dough, mottled, unkneaded * 0.55);
+	float lump = fbm(surface * lump_scale + vec2(17.0, 5.0));
+	dough *= 1.0 - unkneaded * 0.22 * (lump - 0.5);
+	float speck = step(1.0 - 0.06 * unkneaded, hash(floor(surface * speck_scale)));
+	dough = mix(dough, flour_color, speck * unkneaded);
 	vec3 color = mix(dough, flour_color, clamp(film, 0.0, 1.0));
 	float roughness = mix(0.5 + 0.1 * grain, 0.95, max(film, dryness * 0.6));
+	roughness = mix(roughness, 0.9, unkneaded * 0.6);
 
 	// A laminated wall shows the seam between the two layers that did not bond.
 	if (wall && laminated > 0.5) {

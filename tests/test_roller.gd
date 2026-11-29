@@ -24,6 +24,7 @@ func run(_tree: SceneTree) -> void:
 	_dial_gesture_steps_by_angle()
 	_widest_setting_takes_folded_dough()
 	_moisture_changes_load_and_grip()
+	_kneading_leaves_crank_feel()
 	_gripped_sheet_finishes_near_drying_boundary()
 
 
@@ -251,6 +252,14 @@ func _cranking_past_a_pass_leaves_the_dial_free() -> void:
 	expect(roller.dial == 1, "the dial turns after a pass even if the crank kept going")
 	_crank(roller, 1.0)
 	expect(roller.in_pass(), "a thinner setting starts the next pass")
+	# A kneaded sheet springs back above the gap; that alone must not start a pass.
+	var kneaded := RollerModel.new(SheetModel.create(16, 24, 0.005, START_THICKNESS, 1.0, 1.0))
+	_finish_pass(kneaded)
+	kneaded.feed_again()
+	_crank(kneaded, 3.0)
+	expect(not kneaded.in_pass(), "a sprung-back sheet at the same gap spins the crank idle")
+	kneaded.turn_dial(1)
+	expect(kneaded.dial == 1, "the dial stays free after a sprung-back sheet")
 
 
 func _crank_does_not_turn_backward() -> void:
@@ -340,3 +349,18 @@ func _gripped_sheet_finishes_near_drying_boundary() -> void:
 	expect(not roller.slipping(), "boundary sheet can be gripped initially")
 	_finish_pass(roller)
 	expect(roller.passes == 1, "resampling moisture cannot strand a gripped sheet")
+
+
+## Crank load and grip follow the draft and moisture, not kneading: two sheets of the
+## same shape that differ only in kneading feel the same on every setting.
+func _kneading_leaves_crank_feel() -> void:
+	var same := true
+	for setting in RollerModel.GAPS.size():
+		var feel := []
+		for kneading in [0.0, 1.0]:
+			var roller := RollerModel.new(SheetModel.create(16, 24, 0.005, 0.0031, 1.0, kneading))
+			roller.turn_dial(setting)
+			feel.append([roller.crank_load(), roller.slipping()])
+		if feel[0] != feel[1]:
+			same = false
+	expect(same, "kneading does not change crank load or grip at any setting")
