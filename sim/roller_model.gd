@@ -13,6 +13,8 @@ const GAPS: Array[float] = [
 ]
 ## Estimated from photos of the machine, as in tools/blender/pasta_machine.py.
 const ROLLER_RADIUS := 0.016
+## Length of the rollers: the 150 in Marcato Atlas 150. A wider sheet does not go in.
+const ROLLER_WIDTH := 0.150
 ## Fastest the crank turns, in radians per second. A fast mouse flick is fed at
 ## this speed over the next frames instead of in one jump.
 const MAX_CRANK_SPEED := TAU * 2.0
@@ -72,8 +74,13 @@ func in_pass() -> bool:
 ## nothing but locked the dial, and a circular drag rarely stops exactly where a pass
 ## ends. A kneaded sheet springs back a little thicker than the gap, so the check uses
 ## the same margin as SheetModel.roll.
+## A sheet wider than the rollers does not go in.
 func can_feed() -> bool:
-	return loaded and (in_pass() or sheet.thicker_than(gap()))
+	return loaded and fits() and (in_pass() or sheet.thicker_than(gap()))
+
+
+func fits() -> bool:
+	return sheet.width() <= ROLLER_WIDTH * (1.0 + 1e-6)
 
 
 ## Put a sheet that came out back into the top of the machine. The sheet goes in
@@ -132,11 +139,15 @@ func slipping() -> bool:
 	return mean_moisture() < GRIP_MOISTURE or (not _draft_free() and draft() > MAX_DRAFT)
 
 
+## Mean over the cells with dough; empty cells have no moisture.
 func mean_moisture() -> float:
 	var total := 0.0
-	for value in sheet.moisture:
-		total += value
-	return total / sheet.moisture.size()
+	var count := 0
+	for i in sheet.moisture.size():
+		if sheet.present[i] == 1:
+			total += sheet.moisture[i]
+			count += 1
+	return total / count if count > 0 else 0.0
 
 
 ## Dough is folded and rolled again and again at the first settings, so dough

@@ -26,6 +26,8 @@ func run(_tree: SceneTree) -> void:
 	_moisture_changes_load_and_grip()
 	_kneading_leaves_crank_feel()
 	_gripped_sheet_finishes_near_drying_boundary()
+	_sheet_wider_than_the_rollers_does_not_go_in()
+	_grip_reads_only_cells_with_dough()
 
 
 func _roller() -> RollerModel:
@@ -364,3 +366,24 @@ func _kneading_leaves_crank_feel() -> void:
 		if feel[0] != feel[1]:
 			same = false
 	expect(same, "kneading does not change crank load or grip at any setting")
+
+
+## A sheet wider than the 150 mm rollers does not go in: the crank spins idle.
+func _sheet_wider_than_the_rollers_does_not_go_in() -> void:
+	var wide := RollerModel.new(SheetModel.create(31, 10, 0.005, START_THICKNESS, 1.0))
+	expect(not wide.fits() and not wide.can_feed(), "a 155 mm wide sheet does not go in")
+	_crank(wide, 3.0)
+	expect(wide.fed == 0.0 and wide.passes == 0, "the crank spins idle for a wide sheet")
+	var fits := RollerModel.new(SheetModel.create(30, 10, 0.005, START_THICKNESS, 1.0))
+	expect(fits.fits() and fits.can_feed(), "a 150 mm wide sheet goes in")
+
+
+## Empty cells outside the outline have no moisture, so they do not change the grip.
+func _grip_reads_only_cells_with_dough() -> void:
+	var sheet := SheetModel.create_hand_made(16, 12, 0.005, START_THICKNESS, 1.0)
+	for i in sheet.present.size():
+		if sheet.present[i] == 0:
+			sheet.moisture[i] = 0.0
+	var roller := RollerModel.new(sheet)
+	expect(roller.mean_moisture() == 1.0, "mean moisture skips empty cells")
+	expect(not roller.slipping(), "a fresh round disc grips")

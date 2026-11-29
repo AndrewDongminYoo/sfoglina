@@ -7,6 +7,9 @@ extends RefCounted
 ## The grid is `width_cells` columns across and `length_cells` rows along the sheet.
 ## Index of a cell: row * width_cells + column. Units are meters and seconds.
 ## Moisture is 1.0 for fresh dough and 0.0 for fully dry dough.
+## `present` is the outline: a cell with 0 has no dough. Its thickness is 0, it has
+## no volume, the rollers do not press it, it does not break, and it is not drawn.
+## Its other values have no meaning, and readers that average them skip it.
 
 ## Below this moisture the white flour pattern shows. It must be above BOND_MOISTURE:
 ## the player sees the pattern before folds stop bonding (PRODUCT.md section 3).
@@ -58,11 +61,14 @@ const PRESS_MARGIN := (1.0 + SPRINGBACK) * (1.0 + 1e-6)
 
 var width_cells: int
 var length_cells: int
-## Cell size across the sheet. Constant.
+## Cell size across the sheet. Only turn() changes it, by swapping it with
+## cell_length.
 var cell_width: float
 ## Cell size along the sheet. Rolling rounds the row count, so this stays near
 ## cell_width but is not exactly equal to it.
 var cell_length: float
+## 1 where the cell holds dough, 0 outside the outline.
+var present: PackedByteArray
 var thickness: PackedFloat32Array
 var moisture: PackedFloat32Array
 ## 1 where layers did not bond in a fold, 0 elsewhere.
@@ -90,6 +96,8 @@ static func create(
 	sheet.cell_width = cell_size
 	sheet.cell_length = cell_size
 	var count := columns * rows
+	sheet.present.resize(count)
+	sheet.present.fill(1)
 	sheet.thickness.resize(count)
 	sheet.thickness.fill(start_thickness)
 	sheet.moisture.resize(count)
@@ -107,20 +115,48 @@ static func create(
 
 ## A lump kneaded by hand: firm dough that hand kneading leaves uneven, with a few
 ## pockets of flour that did not mix in. The machine finishes the kneading.
+## The hand presses the lump into a round disc: an ellipse inside the grid. A cell
+## holds dough when its center is inside the ellipse.
 static func create_hand_made(
 	columns: int, rows: int, cell_size: float, start_thickness: float, start_moisture: float
 ) -> SheetModel:
 	var sheet := create(columns, rows, cell_size, start_thickness, start_moisture, HAND_KNEADED)
+	var inside := 0
+	for row in rows:
+		for column in columns:
+			var across := (column + 0.5) / columns * 2.0 - 1.0
+			var along := (row + 0.5) / rows * 2.0 - 1.0
+			if across * across + along * along > 1.0:
+				sheet.clear_cell(sheet.index(row, column))
+			else:
+				inside += 1
 	var rng := RandomNumberGenerator.new()
 	rng.seed = POCKET_SEED
-	var pockets := maxi(1, roundi(columns * rows * POCKET_SHARE))
+	var pockets := maxi(1, roundi(inside * POCKET_SHARE))
 	var placed := 0
 	while placed < pockets:
 		var i := sheet.index(rng.randi_range(1, rows - 2), rng.randi_range(1, columns - 2))
-		if sheet.kneading[i] > POCKET_KNEADED:
+		if sheet.present[i] == 1 and sheet.kneading[i] > POCKET_KNEADED:
 			sheet.kneading[i] = POCKET_KNEADED
 			placed += 1
 	return sheet
+
+
+## Take the dough out of cell `i`: it is then outside the outline. Damage over the
+## cell goes too, so a later fold cannot mirror it onto dough.
+func clear_cell(i: int) -> void:
+	present[i] = 0
+	thickness[i] = 0.0
+	broken[i] = 0
+	var row := i / width_cells
+	var column := i % width_cells
+	var kept := PackedVector2Array()
+	for span in _damage[column]:
+		if span.x < row:
+			kept.append(Vector2(span.x, minf(span.y, row)))
+		if span.y > row + 1:
+			kept.append(Vector2(maxf(span.x, row + 1), span.y))
+	_damage[column] = kept
 
 
 ## True when some cell is thick enough for a pass at `gap` to press it.
@@ -140,8 +176,9 @@ func bend(cells: PackedInt32Array, curvature: float) -> bool:
 
 
 ## True when cell `i` is brittle and has intact material that stress can break.
+## An empty cell has no material.
 func _breaks(i: int) -> bool:
-	if moisture[i] >= BRITTLE_MOISTURE:
+	if present[i] == 0 or moisture[i] >= BRITTLE_MOISTURE:
 		return false
 	var row := i / width_cells
 	for span in _damage[i % width_cells]:
@@ -241,10 +278,12 @@ func fold(at_row: int) -> void:
 	var base_rows := at_row
 	var flap_rows := length_cells - at_row
 	var rows := maxi(base_rows, flap_rows)
+	var new_present := PackedByteArray()
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
 	var new_kneading := PackedFloat32Array()
+	new_present.resize(rows * width_cells)
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
@@ -255,11 +294,17 @@ func fold(at_row: int) -> void:
 		var flap_row := at_row + distance
 		for column in width_cells:
 			var out := new_row * width_cells + column
-			if distance < base_rows and distance < flap_rows:
-				var a := index(base_row, column)
-				var b := index(flap_row, column)
+			var a := index(base_row, column) if distance < base_rows else -1
+			var b := index(flap_row, column) if distance < flap_rows else -1
+			# An empty layer adds nothing, so the other layer lies there alone.
+			if a >= 0 and present[a] == 0:
+				a = -1 if b >= 0 else a
+			if b >= 0 and present[b] == 0:
+				b = -1 if a >= 0 else b
+			if a >= 0 and b >= 0:
 				var total := thickness[a] + thickness[b]
 				var bonded := minf(moisture[a], moisture[b]) >= BOND_MOISTURE
+				new_present[out] = 1
 				new_thickness[out] = total
 				new_moisture[out] = (
 					(moisture[a] * thickness[a] + moisture[b] * thickness[b]) / total
@@ -270,13 +315,15 @@ func fold(at_row: int) -> void:
 					(kneading[a] * thickness[a] + kneading[b] * thickness[b]) / total
 				)
 			else:
-				var only := index(base_row if distance < base_rows else flap_row, column)
+				var only := a if a >= 0 else b
+				new_present[out] = present[only]
 				new_thickness[out] = thickness[only]
 				new_moisture[out] = moisture[only]
 				new_laminated[out] = laminated[only]
 				new_kneading[out] = kneading[only]
 	_fold_damage(at_row, rows)
 	length_cells = rows
+	present = new_present
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
@@ -289,10 +336,12 @@ func fold(at_row: int) -> void:
 ## first, so the fold control turns the sheet around after folding. Every cell keeps
 ## its state, and damage intervals are mirrored with it.
 func reverse_rows() -> void:
+	var new_present := PackedByteArray()
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
 	var new_kneading := PackedFloat32Array()
+	new_present.resize(present.size())
 	new_thickness.resize(thickness.size())
 	new_moisture.resize(moisture.size())
 	new_laminated.resize(laminated.size())
@@ -301,10 +350,12 @@ func reverse_rows() -> void:
 		for column in width_cells:
 			var from := index(length_cells - 1 - row, column)
 			var to := index(row, column)
+			new_present[to] = present[from]
 			new_thickness[to] = thickness[from]
 			new_moisture[to] = moisture[from]
 			new_laminated[to] = laminated[from]
 			new_kneading[to] = kneading[from]
+	present = new_present
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
@@ -316,8 +367,152 @@ func reverse_rows() -> void:
 	_refresh_broken()
 
 
+## The letter fold that squares the sheet: both ends fold to the middle, so the
+## sheet lies in three layers a third as long. The round ends go inside, and the
+## two fold lines are the new ends. Rows that do not divide by three stay in the
+## middle part. It is two half folds, so layers merge, bond, and break along the
+## creases as in fold(). Row 0 and the last row are both creases, so either end
+## goes into the machine first. Returns false for a sheet under three rows.
+##
+## The second crease bends every layer that lies on it, so its brittle cells break
+## before the first fold merges them. After the merge, a brittle layer under a moist
+## one has a mean moisture that is not brittle, and the second fold misses it.
+func letter_fold() -> bool:
+	if length_cells < 3:
+		return false
+	var flap := length_cells / 3
+	var rows := length_cells - flap
+	for new_row in [flap - 1, flap]:
+		var distance: int = rows - 1 - new_row
+		var layers := [flap + distance]
+		if distance < flap:
+			layers.append(flap - 1 - distance)
+		for row in layers:
+			for column in width_cells:
+				if _breaks(index(row, column)):
+					_record_break(index(row, column))
+	fold(flap)
+	fold(flap)
+	return true
+
+
+## Turn the sheet 90 degrees on the bench: the first column becomes row 0 and the
+## last row becomes the first column. Its length becomes its width. Returns false
+## and changes nothing when the new width is more than `max_width`, so a turned
+## sheet always fits between the rollers.
+##
+## Damage intervals run along rows, so after the turn each damaged span covers the
+## whole cells it touched across the sheet, rasterized as _refresh_broken does.
+## A break of whole cells keeps its exact size.
+func turn(max_width: float = RollerModel.ROLLER_WIDTH) -> bool:
+	if length() > max_width * (1.0 + 1e-6):
+		return false
+	var old_width := width_cells
+	var old_length := length_cells
+	var new_present := PackedByteArray()
+	var new_thickness := PackedFloat32Array()
+	var new_moisture := PackedFloat32Array()
+	var new_laminated := PackedByteArray()
+	var new_kneading := PackedFloat32Array()
+	new_present.resize(present.size())
+	new_thickness.resize(thickness.size())
+	new_moisture.resize(moisture.size())
+	new_laminated.resize(laminated.size())
+	new_kneading.resize(kneading.size())
+	for row in old_length:
+		for column in old_width:
+			var from := index(row, column)
+			var to := column * old_length + (old_length - 1 - row)
+			new_present[to] = present[from]
+			new_thickness[to] = thickness[from]
+			new_moisture[to] = moisture[from]
+			new_laminated[to] = laminated[from]
+			new_kneading[to] = kneading[from]
+	var new_damage: Array[PackedVector2Array] = []
+	for column in old_length:
+		new_damage.append(PackedVector2Array())
+	for column in old_width:
+		for span in _damage[column]:
+			var first := clampi(floori(old_length - span.y), 0, old_length)
+			var end := clampi(ceili(old_length - span.x), 0, old_length)
+			for new_column in range(first, end):
+				new_damage[new_column].append(Vector2(column, column + 1))
+	_damage = new_damage
+	width_cells = old_length
+	length_cells = old_width
+	var old_cell_width := cell_width
+	cell_width = cell_length
+	cell_length = old_cell_width
+	present = new_present
+	thickness = new_thickness
+	moisture = new_moisture
+	laminated = new_laminated
+	kneading = new_kneading
+	_refresh_broken()
+	return true
+
+
+## Width of the sheet in meters, from grid border to grid border.
+func width() -> float:
+	return width_cells * cell_width
+
+
+## Cells with dough in each row.
+func row_widths() -> PackedInt32Array:
+	var widths := PackedInt32Array()
+	widths.resize(length_cells)
+	for row in length_cells:
+		var count := 0
+		for column in width_cells:
+			count += present[index(row, column)]
+		widths[row] = count
+	return widths
+
+
+## How straight the ends are: the narrower of the first and last rows with dough,
+## as a share of the widest row. 1 for straight ends; a round end is well below 1.
+func end_fill() -> float:
+	var widths := _occupied_widths()
+	if widths.is_empty():
+		return 0.0
+	return minf(widths[0], widths[-1]) / float(_widest(widths))
+
+
+## How uneven the width is along the length: the narrowest row with dough is this
+## share narrower than the widest. 0 for an even width.
+func width_spread() -> float:
+	var widths := _occupied_widths()
+	if widths.is_empty():
+		return 0.0
+	var narrowest := widths[0]
+	for value in widths:
+		narrowest = mini(narrowest, value)
+	return 1.0 - float(narrowest) / _widest(widths)
+
+
+func _occupied_widths() -> PackedInt32Array:
+	var widths := PackedInt32Array()
+	for value in row_widths():
+		if value > 0:
+			widths.append(value)
+	return widths
+
+
+static func _widest(widths: PackedInt32Array) -> int:
+	var result := 0
+	for value in widths:
+		result = maxi(result, value)
+	return result
+
+
+## A cell on the outline: on the grid border, or next to an empty cell.
 func _is_edge(row: int, column: int) -> bool:
-	return row == 0 or row == length_cells - 1 or column == 0 or column == width_cells - 1
+	if row == 0 or row == length_cells - 1 or column == 0 or column == width_cells - 1:
+		return true
+	for step in [Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 0), Vector2i(-1, 0)]:
+		if present[index(row + step.x, column + step.y)] == 0:
+			return true
+	return false
 
 
 ## Rebuild the rows on a regular grid after each source row got its own length.
@@ -335,10 +530,12 @@ func _resample_rows(
 	source_volume *= cell_width
 	var rows := maxi(1, roundi(total_length / cell_width))
 	var new_cell_length := total_length / rows
+	var new_present := PackedByteArray()
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
 	var new_kneading := PackedFloat32Array()
+	new_present.resize(rows * width_cells)
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
@@ -354,6 +551,7 @@ func _resample_rows(
 		for column in width_cells:
 			var src := index(source_row, column)
 			var out := new_row * width_cells + column
+			new_present[out] = present[src]
 			new_thickness[out] = source_thickness[src]
 			new_moisture[out] = moisture[src]
 			new_laminated[out] = laminated[src]
@@ -363,6 +561,7 @@ func _resample_rows(
 	new_cell_length = source_volume / (resampled_volume * cell_width)
 	length_cells = rows
 	cell_length = new_cell_length
+	present = new_present
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
@@ -416,9 +615,21 @@ func _refresh_broken() -> void:
 				merged[-1] = Vector2(merged[-1].x, maxf(merged[-1].y, span.y))
 			else:
 				merged.append(span)
-		_damage[column] = merged
+		# Empty cells hold no dough to break, so a span keeps only its parts over
+		# dough. Otherwise a later fold or turn would carry it onto dough.
+		var kept := PackedVector2Array()
 		for span in merged:
 			var first := clampi(floori(span.x), 0, length_cells)
 			var end := clampi(ceili(span.y), 0, length_cells)
 			for row in range(first, end):
+				if present[index(row, column)] != 1:
+					continue
+				var part := Vector2(maxf(span.x, row), minf(span.y, row + 1))
+				if part.y <= part.x:
+					continue
 				broken[index(row, column)] = 1
+				if not kept.is_empty() and part.x <= kept[-1].y:
+					kept[-1] = Vector2(kept[-1].x, maxf(kept[-1].y, part.y))
+				else:
+					kept.append(part)
+		_damage[column] = kept

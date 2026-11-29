@@ -35,6 +35,7 @@ func run(_tree: SceneTree) -> void:
 	_partial_damage_can_break_further()
 	_damage_with_volume_correction()
 	_fold_maps_existing_damage()
+	_damage_over_empty_cells_is_dropped()
 	_roll_sets_gap_thickness_and_length()
 	_roll_wider_than_sheet_changes_nothing()
 	_dry_only_lowers_moisture()
@@ -50,6 +51,16 @@ func run(_tree: SceneTree) -> void:
 	_ladder_without_folds_leaves_traces()
 	_kneading_follows_fold_and_reverse()
 	_springback_shortens_a_kneaded_sheet()
+	_hand_made_sheet_is_a_round_disc()
+	_empty_cells_have_no_dough()
+	_outline_cells_dry_faster()
+	_first_pass_keeps_the_ends_round()
+	_letter_fold_squares_the_ends()
+	_letter_fold_merges_three_layers()
+	_turn_rotates_every_cell()
+	_turn_refuses_a_sheet_wider_than_the_rollers()
+	_turn_and_passes_widen_the_sheet()
+	_shaping_keeps_volume()
 
 
 ## A hand-made lump as the scenes use it: 8 mm, 16 x 12 cells of 5 mm.
@@ -57,17 +68,23 @@ func _hand_made() -> SheetModel:
 	return SheetModel.create_hand_made(16, 12, 0.005, 0.008, 1.0)
 
 
-func _mean(values: PackedFloat32Array) -> float:
+## Kneading means and minimums count only cells with dough: an empty cell is never
+## pressed, so its value never changes and has no meaning.
+func _mean_kneading(sheet: SheetModel) -> float:
 	var total := 0.0
-	for value in values:
-		total += value
-	return total / values.size()
+	var count := 0
+	for i in sheet.kneading.size():
+		if sheet.present[i] == 1:
+			total += sheet.kneading[i]
+			count += 1
+	return total / count
 
 
-func _least(values: PackedFloat32Array) -> float:
+func _least_kneading(sheet: SheetModel) -> float:
 	var result := INF
-	for value in values:
-		result = minf(result, value)
+	for i in sheet.kneading.size():
+		if sheet.present[i] == 1:
+			result = minf(result, sheet.kneading[i])
 	return result
 
 
@@ -79,18 +96,18 @@ func _kneading_follows_pressed_thickness() -> void:
 	var expected := SheetModel.HAND_KNEADED + SheetModel.KNEAD_PER_METER * (0.008 - 0.0048)
 	expect(
 		_all_equal(sheet.kneading, expected),
-		"the first pass kneads by the 3.2 mm it presses out (%.3f)" % _mean(sheet.kneading)
+		"the first pass kneads by the 3.2 mm it presses out (%.3f)" % _mean_kneading(sheet)
 	)
 	var folded := SheetModel.create(4, 4, 0.005, 0.008, 1.0)
 	folded.roll(RollerModel.GAPS[0])
 	var ladder := SheetModel.create(4, 4, 0.005, 0.008, 1.0)
 	ladder.roll(RollerModel.GAPS[0])
-	var start := _mean(folded.kneading)
+	var start := _mean_kneading(folded)
 	folded.fold(folded.length_cells / 2)
 	folded.roll(RollerModel.GAPS[0])
 	ladder.roll(RollerModel.GAPS[2])
-	var fold_gain := _mean(folded.kneading) - start
-	var ladder_gain := _mean(ladder.kneading) - start
+	var fold_gain := _mean_kneading(folded) - start
+	var ladder_gain := _mean_kneading(ladder) - start
 	print("kneading gain: fold pass %.3f, ladder pass %.3f" % [fold_gain, ladder_gain])
 	expect(
 		fold_gain > ladder_gain * 2.0,
@@ -102,26 +119,26 @@ func _kneading_follows_pressed_thickness() -> void:
 ## two fold passes knead every cell fully, flour pockets included.
 func _hand_made_sheet_kneads_in_one_or_two_folds() -> void:
 	var sheet := _hand_made()
-	expect(_least(sheet.kneading) < SheetModel.HAND_KNEADED, "a hand-made lump has flour pockets")
+	expect(_least_kneading(sheet) < SheetModel.HAND_KNEADED, "a hand-made lump has flour pockets")
 	sheet.roll(RollerModel.GAPS[0])
-	var after_first := _least(sheet.kneading)
-	var means := [_mean(sheet.kneading)]
+	var after_first := _least_kneading(sheet)
+	var means := [_mean_kneading(sheet)]
 	for fold_pass in 2:
 		sheet.fold(sheet.length_cells / 2)
 		sheet.reverse_rows()
 		sheet.roll(RollerModel.GAPS[0])
-		means.append(_mean(sheet.kneading))
+		means.append(_mean_kneading(sheet))
 	print(
 		(
 			"kneading: first pass mean %.3f least %.3f, one fold %.3f, two folds %.3f least %.3f"
-			% [means[0], after_first, means[1], means[2], _least(sheet.kneading)]
+			% [means[0], after_first, means[1], means[2], _least_kneading(sheet)]
 		)
 	)
 	expect(after_first < 1.0, "one pass alone does not finish the kneading")
 	expect(means[1] > 0.97, "one fold pass kneads nearly every cell (%.3f)" % means[1])
 	expect(
-		_least(sheet.kneading) == 1.0,
-		"two fold passes knead every cell, pockets included (%.3f)" % _least(sheet.kneading)
+		_least_kneading(sheet) == 1.0,
+		"two fold passes knead every cell, pockets included (%.3f)" % _least_kneading(sheet)
 	)
 
 
@@ -134,11 +151,11 @@ func _ladder_without_folds_leaves_traces() -> void:
 	print(
 		(
 			"kneading after the ladder 0-2-4-6: mean %.3f least %.3f"
-			% [_mean(sheet.kneading), _least(sheet.kneading)]
+			% [_mean_kneading(sheet), _least_kneading(sheet)]
 		)
 	)
-	expect(_least(sheet.kneading) < 1.0, "the ladder without folds leaves traces")
-	expect(_mean(sheet.kneading) > SheetModel.HAND_KNEADED, "the ladder still kneads")
+	expect(_least_kneading(sheet) < 1.0, "the ladder without folds leaves traces")
+	expect(_mean_kneading(sheet) > SheetModel.HAND_KNEADED, "the ladder still kneads")
 
 
 ## Kneading moves with its cell: a fold takes the thickness-weighted mean of the two
@@ -580,6 +597,35 @@ func _damage_with_volume_correction() -> void:
 	expect(sheet.broken == mask, "a repeated completed pass preserves the damage mask")
 
 
+## Empty cells hold no dough to break. Damage over them is not marked broken and
+## is not carried onto dough by a later transform.
+func _damage_over_empty_cells_is_dropped() -> void:
+	var sheet := SheetModel.create(1, 4, 0.005, 0.003, 1.0)
+	sheet.moisture[1] = 0.5
+	sheet.bend(PackedInt32Array([1]), 100.0)
+	expect(sheet.broken[1] == 1, "fixture starts with one broken cell")
+	sheet.moisture.fill(1.0)
+	sheet.clear_cell(1)
+	sheet.reverse_rows()
+	expect(sheet.broken.count(1) == 0, "an empty cell is not marked broken")
+	sheet.present.fill(1)
+	sheet.reverse_rows()
+	expect(sheet.broken.count(1) == 0, "damage over an empty cell does not move onto dough")
+	# A fold mirrors damage before the mask is read, so clear_cell itself must drop
+	# the damage over the cell it empties.
+	var folded := SheetModel.create(1, 4, 0.005, 0.003, 1.0)
+	folded.moisture[1] = 0.5
+	folded.bend(PackedInt32Array([1]), 100.0)
+	expect(folded.broken[1] == 1, "fold fixture starts with one broken cell")
+	folded.moisture.fill(1.0)
+	folded.clear_cell(1)
+	expect(folded.broken.count(1) == 0, "an emptied cell is no longer broken")
+	folded.fold(2)
+	expect(
+		folded.broken.count(1) == 0, "a fold does not carry damage of an emptied cell onto dough"
+	)
+
+
 func _fold_maps_existing_damage() -> void:
 	for crease in [3, 5, 7]:
 		var sheet := SheetModel.create(2, 10, 0.005, 0.003, 1.0)
@@ -616,3 +662,226 @@ func _fold_maps_existing_damage() -> void:
 		sheet.moisture.fill(1.0)
 		sheet.roll(0.0022)
 		expect(sheet.broken[sheet.index(0, 1)] == 1, "new damage survives a later pass")
+
+
+## The hand presses the lump into a round disc, an ellipse inside the 16 x 12 grid.
+## The corners are empty and the ends are round.
+func _hand_made_sheet_is_a_round_disc() -> void:
+	var sheet := _hand_made()
+	var widths := sheet.row_widths()
+	print("hand-made row widths: %s" % widths)
+	expect(sheet.present[sheet.index(0, 0)] == 0, "a hand-made disc has empty corners")
+	expect(sheet.present[sheet.index(6, 8)] == 1, "a hand-made disc has dough in the middle")
+	expect(widths[0] < widths[6] / 2, "a hand-made disc has round ends")
+	var cells := sheet.present.count(1)
+	expect(
+		_close(sheet.volume(), cells * 0.008 * 0.005 * 0.005),
+		"only the cells with dough have volume"
+	)
+	expect(sheet.end_fill() < 0.5, "end fill shows the round ends (%.2f)" % sheet.end_fill())
+
+
+## An empty cell has no thickness after any change, and brittle dough breaks only
+## where there is dough.
+func _empty_cells_have_no_dough() -> void:
+	var sheet := _hand_made()
+	sheet.roll(RollerModel.GAPS[0])
+	sheet.letter_fold()
+	sheet.roll(RollerModel.GAPS[0])
+	sheet.turn()
+	sheet.fold(sheet.length_cells / 2)
+	sheet.reverse_rows()
+	var empty := 0
+	var no_dough := true
+	for i in sheet.present.size():
+		if sheet.present[i] == 0:
+			empty += 1
+			no_dough = no_dough and sheet.thickness[i] == 0.0
+	expect(empty > 0, "the shaped sheet still has empty cells to check")
+	expect(no_dough, "empty cells have no thickness after every change")
+	var brittle := _hand_made()
+	brittle.moisture.fill(SheetModel.BRITTLE_MOISTURE - 0.1)
+	var all := PackedInt32Array()
+	for i in brittle.present.size():
+		all.append(i)
+	brittle.bend(all, 1000.0)
+	# Rows 1 and 2 have empty cells at both sides, on both sides of this crease.
+	brittle.fold(2)
+	var empty_whole := true
+	for i in brittle.present.size():
+		if brittle.present[i] == 0 and brittle.broken[i] == 1:
+			empty_whole = false
+	expect(empty_whole, "brittle dough breaks only in cells with dough")
+	expect(brittle.broken.count(1) > 0, "brittle dough with dough in it still breaks")
+
+
+## The fast edge drying follows the outline: a cell next to an empty corner dries
+## like a grid edge, and a cell in the middle of its row does not.
+func _outline_cells_dry_faster() -> void:
+	var sheet := _hand_made()
+	sheet.dry(300.0, false)
+	var rim := sheet.index(1, 3)
+	var inner := sheet.index(1, 7)
+	expect(sheet.present[rim] == 1 and sheet.present[sheet.index(0, 3)] == 0, "rim cell setup")
+	expect(sheet.moisture[rim] < sheet.moisture[inner], "a cell on the round outline dries faster")
+
+
+## The rollers make the sheet longer only. The round ends stay round, and the width
+## stays the same.
+func _first_pass_keeps_the_ends_round() -> void:
+	var sheet := _hand_made()
+	var widest := SheetModel._widest(sheet.row_widths())
+	var start_length := sheet.length()
+	sheet.roll(RollerModel.GAPS[0])
+	print("after the first pass: row widths %s" % sheet.row_widths())
+	expect(sheet.length() > start_length * 1.5, "the first pass makes the sheet longer")
+	expect(
+		SheetModel._widest(sheet.row_widths()) == widest and sheet.width_cells == 16,
+		"the first pass does not spread the sheet sideways"
+	)
+	expect(sheet.end_fill() < 0.5, "the ends stay round (%.2f)" % sheet.end_fill())
+
+
+## The letter fold puts the round ends inside and makes the fold lines the new
+## ends. After the next pass the ends are straight and the width is even.
+func _letter_fold_squares_the_ends() -> void:
+	var sheet := _hand_made()
+	sheet.roll(RollerModel.GAPS[0])
+	var round_spread := sheet.width_spread()
+	var rows := sheet.length_cells
+	expect(sheet.letter_fold(), "a rolled sheet takes a letter fold")
+	expect(sheet.length_cells == rows - 2 * (rows / 3), "a letter fold leaves a third")
+	var layers := sheet.thickest() / RollerModel.GAPS[0]
+	expect(layers > 2.9 and layers < 3.2, "a letter fold lies in three layers (%.2f)" % layers)
+	sheet.roll(RollerModel.GAPS[0])
+	print(
+		(
+			"after a letter fold and a pass: row widths %s, end fill %.2f, spread %.2f"
+			% [sheet.row_widths(), sheet.end_fill(), sheet.width_spread()]
+		)
+	)
+	# On the 5 mm grid the fold lines lie where the disc was one cell narrower at
+	# each side, so the ends lose a corner cell; the round ends had well under half.
+	expect(sheet.end_fill() >= 0.85, "the ends are straight (%.2f)" % sheet.end_fill())
+	expect(
+		sheet.width_spread() <= 0.15 and sheet.width_spread() < round_spread,
+		"the width is even along the length (%.2f, was %.2f)" % [sheet.width_spread(), round_spread]
+	)
+
+
+## Three layers merge as two half folds do: thickness adds, kneading is the
+## thickness-weighted mean, and dry layers stay laminated.
+func _letter_fold_merges_three_layers() -> void:
+	var sheet := SheetModel.create(1, 6, CELL, START_THICKNESS, 1.0)
+	sheet.kneading = PackedFloat32Array([0.0, 0.3, 0.6, 0.6, 0.9, 0.6])
+	expect(sheet.letter_fold(), "a six-row sheet takes a letter fold")
+	expect(sheet.length_cells == 2, "six rows fold to two")
+	expect(_all_equal(sheet.thickness, START_THICKNESS * 3.0), "three layers in every row")
+	expect(_close(sheet.kneading[0] + sheet.kneading[1], 2.0 * 0.5), "kneading is a mean")
+	expect(sheet.laminated.count(1) == 0, "fresh layers bond")
+	var dry := SheetModel.create(1, 6, CELL, START_THICKNESS, SheetModel.BOND_MOISTURE - 0.05)
+	dry.letter_fold()
+	expect(dry.laminated.count(1) == 2, "dry layers stay laminated")
+	var short := SheetModel.create(1, 2, CELL, START_THICKNESS, 1.0)
+	expect(not short.letter_fold() and short.length_cells == 2, "two rows take no letter fold")
+	expect(sheet.broken.count(1) == 0, "fresh layers do not break at either crease")
+	# Row 3 is brittle and lies at the second crease, on the tip of the first flap
+	# (row 0). Merged with that moist tip it is no longer brittle on average, but
+	# the brittle layer still bends there and breaks.
+	var brittle := SheetModel.create(1, 6, CELL, START_THICKNESS, 1.0)
+	brittle.moisture[3] = SheetModel.BRITTLE_MOISTURE - 0.15
+	brittle.letter_fold()
+	expect(brittle.broken.count(1) > 0, "a brittle layer at the second crease breaks")
+
+
+## A turn is a rotation on the bench, not a mirror. Four turns give the sheet back
+## exactly, its damage included.
+func _turn_rotates_every_cell() -> void:
+	var sheet := SheetModel.create(2, 3, CELL, START_THICKNESS, 1.0)
+	sheet.cell_length = CELL * 1.1
+	sheet.kneading = PackedFloat32Array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+	sheet.clear_cell(sheet.index(2, 1))
+	sheet.moisture[sheet.index(0, 1)] = 0.4
+	sheet.bend(PackedInt32Array([sheet.index(0, 1)]), 1000.0)
+	sheet.laminated[sheet.index(1, 0)] = 1
+	var before := [
+		sheet.present.duplicate(),
+		sheet.thickness.duplicate(),
+		sheet.moisture.duplicate(),
+		sheet.laminated.duplicate(),
+		sheet.kneading.duplicate(),
+		sheet.broken.duplicate(),
+	]
+	expect(sheet.turn(), "a short sheet turns")
+	expect(sheet.width_cells == 3 and sheet.length_cells == 2, "a turn swaps rows and columns")
+	expect(
+		_close(sheet.cell_width, CELL * 1.1) and _close(sheet.cell_length, CELL),
+		"a turn swaps the cell sizes"
+	)
+	# Old (row, column) goes to new (column, rows - 1 - row).
+	expect(_close(sheet.kneading[sheet.index(0, 2)], 0.0), "old row 0 becomes the last column")
+	expect(_close(sheet.kneading[sheet.index(1, 0)], 0.5), "old last row becomes column 0")
+	expect(sheet.present[sheet.index(1, 0)] == 0, "the outline turns with the cells")
+	expect(sheet.broken[sheet.index(1, 2)] == 1, "damage turns with its cell")
+	expect(sheet.broken.count(1) == 1, "a turn does not spread damage")
+	for n in 3:
+		sheet.turn()
+	var after := [
+		sheet.present,
+		sheet.thickness,
+		sheet.moisture,
+		sheet.laminated,
+		sheet.kneading,
+		sheet.broken
+	]
+	expect(after == before, "four turns give the sheet back")
+	expect(sheet.width_cells == 2 and _close(sheet.cell_length, CELL * 1.1), "and its grid")
+
+
+func _turn_refuses_a_sheet_wider_than_the_rollers() -> void:
+	var sheet := SheetModel.create(4, 31, 0.005, START_THICKNESS, 1.0)
+	var thickness := sheet.thickness.duplicate()
+	expect(sheet.length() > RollerModel.ROLLER_WIDTH, "setup: the sheet is 155 mm long")
+	expect(not sheet.turn(), "a sheet longer than the rollers does not turn")
+	expect(
+		sheet.width_cells == 4 and sheet.thickness == thickness, "a refused turn changes nothing"
+	)
+	var fits := SheetModel.create(4, 30, 0.005, START_THICKNESS, 1.0)
+	expect(fits.turn(), "a sheet as long as the rollers turns")
+
+
+## Rolled, turned, and rolled again, the sheet is wider than the hand-made disc.
+func _turn_and_passes_widen_the_sheet() -> void:
+	var sheet := _hand_made()
+	var start_width := sheet.width()
+	sheet.roll(RollerModel.GAPS[0])
+	expect(sheet.turn(), "a sheet after its first pass turns")
+	sheet.roll(RollerModel.GAPS[1])
+	sheet.roll(RollerModel.GAPS[2])
+	print("after a turn and two passes: %.1f mm wide" % (sheet.width() * 1000.0))
+	expect(sheet.width() > start_width * 1.15, "a turn makes the sheet wider")
+
+
+## Every shaping step keeps the volume.
+func _shaping_keeps_volume() -> void:
+	var sheet := _hand_made()
+	var volume := sheet.volume()
+	var kept := true
+	var steps := [
+		func() -> void: sheet.roll(RollerModel.GAPS[0]),
+		func() -> void: sheet.letter_fold(),
+		func() -> void: sheet.roll(RollerModel.GAPS[0]),
+		func() -> void: sheet.turn(),
+		func() -> void: sheet.roll(RollerModel.GAPS[1], 0.02),
+		func() -> void: sheet.roll(RollerModel.GAPS[1]),
+		func() -> void: sheet.fold(sheet.length_cells / 2),
+		func() -> void: sheet.reverse_rows(),
+		func() -> void: sheet.letter_fold(),
+		func() -> void: sheet.roll(RollerModel.GAPS[0]),
+	]
+	for n in steps.size():
+		steps[n].call()
+		if not _close(sheet.volume(), volume):
+			kept = false
+			printerr("volume changed at step %d: %s vs %s" % [n, sheet.volume(), volume])
+	expect(kept, "every shaping step keeps the volume")
