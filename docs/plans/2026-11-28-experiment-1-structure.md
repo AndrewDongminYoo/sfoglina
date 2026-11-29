@@ -141,3 +141,14 @@ Repeated overlap-OR resampling expanded a narrow crack into intact material duri
 The model now retains continuous damage intervals per column in row coordinates, transforms their endpoints through rolling and folding, and derives the cell mask for rendering and sag.
 Rasterized flags never become the source of the next damage transform.
 The regression checks progressive feed sizes, volume correction, uneven folds, and newly registered damage after rolling.
+
+## Correction (2026-11-29, pasta machine)
+
+The flat-on-bench roller is replaced by a clamped pasta machine, as designed in `docs/specs/2026-11-29-pasta-machine-design.md` and planned in `docs/plans/2026-11-29-pasta-machine.md`.
+
+- The machine is `assets/pasta_machine.glb`, built by `tools/blender/pasta_machine.py`. The two rollers sit side by side with a vertical gap 105 mm above the bench, so the sheet goes in from the top and comes out at the bottom. The crank turns the front roller. Dimensions other than the 150 mm roller width are estimates from photos.
+- The dial follows the Marcato Atlas 150 chart: 10 settings, 4.8 mm to 0.5 mm. The draft limits are shares of the thickness: easy up to 45% thinner, heavy up to 60%, slip above. Settings 0 and 1 have no draft limit, so folded dough goes through them. A sheet starts 8 mm thick. The user confirmed these values by feel; they are not measurements.
+- `RollerModel.loaded` is true while the sheet sits in the top of the machine. A finished pass leaves the sheet out on the bench in front, and the crank spins idle until "feed again" (다시 넣기) puts it back, row 0 first. Fold takes the sheet out, folds it, and turns it end for end (`SheetModel.reverse_rows`) so the folded edge goes in first.
+- While a sheet is in the machine, `SagGrid` runs in feed mode: the part not yet fed lies on a fixed entry path over the back of the machine, the rollers guide the fed part straight down for 12 mm, and the rest hangs free, reaches the bench, and lies down in front. It is still one chain (the strip rule). A stiffer sheet lands further in front of the gap.
+- Lifting is allowed only when the sheet is out of the machine.
+- The camera looks at the machine from the front on the crank side, so the crank orbit shows as a wide ellipse and the knob never goes under the bench.

@@ -1,7 +1,8 @@
 extends "res://scenes/sheet_preview.gd"
 
-## Controlled A/B experiment: one roller and two independent sheets.
-## No dough state names or numerical hints reveal which sheet is drying.
+## Controlled A/B experiment: one pasta machine and two independent sheets. The
+## selected sheet goes into the top of the machine; the other lies on the bench to
+## the left. No dough state names or numerical hints reveal which sheet is drying.
 const SAMPLE_AGE := 840.0
 const PARKED_X := -0.18
 
@@ -21,8 +22,7 @@ func _build_world() -> void:
 	var second := SheetMesh.new()
 	add_child(second)
 	_samples.append(second)
-	_camera.position = Vector3(0.12, 0.37, 0.43)
-	_camera.look_at(Vector3(-0.045, 0.0, -0.035))
+	_place_sheet_mesh(second, PARKED_X)
 
 
 func _build_panel() -> void:
@@ -41,7 +41,11 @@ func _build_panel() -> void:
 	title.text = "반죽 두 장 비교"
 	panel.add_child(title)
 	var hint := Label.new()
-	hint.text = "가장자리를 위로 끌어 들어 보세요.\n손잡이는 시계 방향으로, 다이얼은 양방향으로 돌립니다."
+	hint.text = (
+		"손잡이를 시계 방향으로 돌려 반죽을 롤러에 통과시키세요."
+		+ "\n나온 반죽은 가장자리를 위로 끌어 들어 볼 수 있습니다."
+		+ "\n다이얼은 양방향으로 돌립니다."
+	)
 	panel.add_child(hint)
 	panel.add_child(_roller_label)
 	var row := HBoxContainer.new()
@@ -56,6 +60,9 @@ func _build_panel() -> void:
 	_fold_button.text = "반으로 접기"
 	_fold_button.pressed.connect(_fold)
 	row.add_child(_fold_button)
+	_feed_again_button.text = "다시 넣기"
+	_feed_again_button.pressed.connect(_feed_again)
+	row.add_child(_feed_again_button)
 	var reset := Button.new()
 	reset.text = "두 장 처음부터"
 	reset.pressed.connect(_reset)
@@ -68,6 +75,7 @@ func _build_panel() -> void:
 func _reset() -> void:
 	_release()
 	_settle_frames_left = 0
+	_feed_frames_left = 0
 	_remaining_frames = [0, 0]
 	_clock_running = false
 	_clock_elapsed = 0.0
@@ -80,6 +88,8 @@ func _reset() -> void:
 	_selected = 0
 	_sheet_mesh = _samples[0]
 	_roller = RollerModel.new(_sheet_mesh.sheet)
+	_insert(_samples[0])
+	_lay_flat(_samples[1])
 	_place_sheet()
 
 
@@ -87,30 +97,40 @@ func _set_clock(enabled: bool) -> void:
 	_clock_running = enabled
 
 
+## The selected sheet goes into the top of the machine. The other one is parked on
+## the bench: a sheet that waited in the machine is laid flat, and a sheet that
+## came out keeps its shape and settles over the next frames, without blocking
+## input.
 func _select_sample(which: int) -> void:
-	if _roller.in_pass() or _holding or _cranking or _dialing:
+	if which == _selected:
 		return
-	# Let the parked sheet settle over subsequent frames, without blocking input.
-	_remaining_frames[_selected] = maxi(0, _settle_frames_left)
-	_settle_frames_left = _remaining_frames[which]
+	if _roller.in_pass() or _holding or _cranking or _dialing or _feed_frames_left > 0:
+		return
+	var parked := _samples[_selected]
+	if parked.grid.feeding:
+		_lay_flat(parked)
+		_remaining_frames[_selected] = 0
+	else:
+		_remaining_frames[_selected] = maxi(0, _settle_frames_left)
+	_settle_frames_left = 0
 	_remaining_frames[which] = 0
 	_selected = which
 	_sheet_mesh = _samples[which]
 	# The machine keeps its dial setting when another sheet is placed in it.
 	_roller.sheet = _sheet_mesh.sheet
+	_roller.feed_again()
+	_insert(_sheet_mesh)
 	_place_sheet()
 
 
 func _place_sheet() -> void:
 	super._place_sheet()
+	var busy := _roller.in_pass() or _holding or _feed_frames_left > 0
 	for i in 2:
-		if i == _selected:
-			_samples[i].position.x = 0.0
-		else:
-			_samples[i].position = Vector3(PARKED_X, 0.0, 0.0)
+		_place_sheet_mesh(_samples[i], MACHINE_X if i == _selected else PARKED_X)
 		_selection_buttons[i].set_pressed_no_signal(i == _selected)
-		_selection_buttons[i].disabled = _roller.in_pass() or _holding
-	_fold_button.disabled = _roller.in_pass() or _holding or _sheet_mesh.sheet.length_cells < 2
+		_selection_buttons[i].disabled = busy
+	_fold_button.disabled = busy or _sheet_mesh.sheet.length_cells < 2
 
 
 func _physics_process(delta: float) -> void:
@@ -134,4 +154,4 @@ func _physics_process(delta: float) -> void:
 
 func _update_roller_label() -> void:
 	# Report the machine setting without revealing either sheet's moisture or load.
-	_roller_label.text = "롤러 간격: %.1f mm (임시값)" % (_roller.gap() * 1000.0)
+	_roller_label.text = "다이얼 %d · 롤러 간격 %.1f mm" % [_roller.dial, _roller.gap() * 1000.0]

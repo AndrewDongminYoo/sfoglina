@@ -1,138 +1,115 @@
 class_name RollerRig
 extends Node3D
 
-## The hand-cranked pasta roller at the far end of the bench, drawn with primitive
-## meshes: two rollers between two side plates, a crank on the +X side and a dial
-## on the -X side. The rollers sit on the line z = 0 of this node; the lower roller
-## is sunk into the bench so the sheet passes at bench height.
+## The hand-cranked pasta machine, from assets/pasta_machine.glb (built by
+## tools/blender/pasta_machine.py). This node's origin is on the bench top under
+## the middle of the rollers. The rollers sit side by side along X with a vertical
+## gap at the Nip: the sheet goes in from the top and comes out at the bottom,
+## toward +Z. The crank turns the front roller on the +X side; the dial is on -X.
 
-const PLATE_X := 0.065
-const ROLLER_LENGTH := 0.12
-const CRANK_ARM := 0.035
+const MACHINE := preload("res://assets/pasta_machine.glb")
+## Hub axis to handle axis, as in the Blender script (an estimate).
+const CRANK_ARM := 0.110
+## Pointer points closer than this to the hub, in the knob's plane, turn nothing:
+## the angle there is noise.
+const CRANK_DEAD_RADIUS := 0.01
 
-var _upper := MeshInstance3D.new()
-var _lower := MeshInstance3D.new()
-var _crank_arm := Node3D.new()
-var _crank_knob := MeshInstance3D.new()
-var _dial := MeshInstance3D.new()
-var _dial_pivot := Node3D.new()
+var _front: Node3D
+var _back: Node3D
+var _crank_arm: Node3D
+var _crank_knob: Node3D
+var _dial: Node3D
+var _nip: Node3D
 
 
 func _init() -> void:
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(0.78, 0.79, 0.8)
-	steel.metallic = 0.9
-	steel.roughness = 0.25
-	var radius := RollerModel.ROLLER_RADIUS
-	for roller in [_upper, _lower]:
-		var mesh := CylinderMesh.new()
-		mesh.top_radius = radius
-		mesh.bottom_radius = radius
-		mesh.height = ROLLER_LENGTH
-		roller.mesh = mesh
-		roller.material_override = steel
-		roller.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-		add_child(roller)
-	_upper.position.y = radius
-	_lower.position.y = -radius
-
-	for side in [-1.0, 1.0]:
-		var plate_mesh := BoxMesh.new()
-		plate_mesh.size = Vector3(0.006, 0.07, 0.05)
-		var plate := MeshInstance3D.new()
-		plate.mesh = plate_mesh
-		plate.material_override = steel
-		plate.position = Vector3(side * PLATE_X, 0.02, 0.0)
-		add_child(plate)
-
-	_crank_arm.position = Vector3(PLATE_X + 0.01, radius, 0.0)
-	add_child(_crank_arm)
-	var arm_mesh := BoxMesh.new()
-	arm_mesh.size = Vector3(0.004, 0.006, CRANK_ARM)
-	var arm := MeshInstance3D.new()
-	arm.mesh = arm_mesh
-	arm.material_override = steel
-	arm.position.z = CRANK_ARM * 0.5
-	_crank_arm.add_child(arm)
-	var knob_mesh := CylinderMesh.new()
-	knob_mesh.top_radius = 0.005
-	knob_mesh.bottom_radius = 0.005
-	knob_mesh.height = 0.02
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.55, 0.36, 0.2)
-	wood.roughness = 0.7
-	_crank_knob.mesh = knob_mesh
-	_crank_knob.material_override = wood
-	_crank_knob.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-	_crank_knob.position = Vector3(0.012, 0.0, CRANK_ARM)
-	_crank_arm.add_child(_crank_knob)
-
-	# The dial turns on a pivot; a notch on its face shows the setting.
-	_dial_pivot.position = Vector3(-PLATE_X - 0.008, 0.035, 0.0)
-	add_child(_dial_pivot)
-	var dial_mesh := CylinderMesh.new()
-	dial_mesh.top_radius = 0.012
-	dial_mesh.bottom_radius = 0.012
-	dial_mesh.height = 0.008
-	_dial.mesh = dial_mesh
-	_dial.material_override = steel
-	_dial.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-	_dial_pivot.add_child(_dial)
-	var notch_mesh := BoxMesh.new()
-	notch_mesh.size = Vector3(0.002, 0.008, 0.002)
-	var notch := MeshInstance3D.new()
-	notch.mesh = notch_mesh
-	notch.material_override = wood
-	notch.position = Vector3(-0.005, 0.007, 0.0)
-	_dial_pivot.add_child(notch)
+	var machine := MACHINE.instantiate()
+	add_child(machine)
+	_front = _part(machine, "RollerFront")
+	_back = _part(machine, "RollerBack")
+	_crank_arm = _part(machine, "Crank")
+	_crank_knob = _part(machine, "CrankKnob")
+	_dial = _part(machine, "Dial")
+	_nip = _part(machine, "Nip")
 
 
-## Turn the crank and rollers to `angle` radians in total.
-func set_crank_angle(angle: float, camera: Camera3D = null) -> void:
-	# Both preview cameras interpret forward as clockwise on screen.
-	_crank_arm.rotation.x = -angle * (_camera_side(camera) if camera != null else 1.0)
-	_upper.rotation.x = -angle
-	_lower.rotation.x = angle
+## A part the game moves. A renamed part in the Blender script fails here, loudly,
+## instead of leaving a crank that never turns.
+func _part(machine: Node, part_name: String) -> Node3D:
+	var node := machine.find_child(part_name, true, false) as Node3D
+	if node == null:
+		push_error("pasta_machine.glb has no part named %s" % part_name)
+		assert(false, "missing machine part %s" % part_name)
+	return node
+
+
+## Turn the crank and rollers to `angle` radians in total. Forward feeds the sheet
+## down through the gap; seen from the crank side the crank turns clockwise.
+func set_crank_angle(angle: float, _camera: Camera3D = null) -> void:
+	_crank_arm.rotation.x = -angle
+	_front.rotation.x = -angle
+	_back.rotation.x = angle
 
 
 ## Turn the dial to `angle` radians.
 func set_dial_angle(angle: float) -> void:
-	_dial_pivot.rotation.x = angle
+	_dial.rotation.x = angle
 
 
-func crank_hub_position() -> Vector3:
-	return _crank_arm.global_position
+## The middle of the roller gap, where the sheet passes.
+func nip_position() -> Vector3:
+	return _nip.global_position
+
+
+## World position of the knob when the crank has turned `angle` radians.
+func knob_position_at(angle: float) -> Vector3:
+	var saved := _crank_arm.rotation.x
+	_crank_arm.rotation.x = -angle
+	var point := _crank_knob.global_position
+	_crank_arm.rotation.x = saved
+	return point
 
 
 func crank_axis_position() -> Vector3:
 	return _crank_arm.to_global(Vector3(_crank_knob.position.x, 0.0, 0.0))
 
 
-func _camera_side(camera: Camera3D) -> float:
-	return signf((camera.global_position - crank_axis_position()).dot(global_basis.x))
-
-
-## Intersect the pointer ray with the knob's rotation plane.
-## Local Z/Y coordinates keep even an edge-on projected orbit usable.
+## Map the pointer into the knob orbit as the screen shows it, in local Z/Y meters.
+## Unstretching the projected orbit keeps the visible knob under a pointer that
+## follows it and gives a point for every screen position. Intersecting the
+## pointer ray with the rotation plane lost the drag wherever a wide circle left
+## the plane's side of the view. A round drag still turns the crank unevenly,
+## faster where the ellipse is narrow; RollerModel queues the bursts.
 func crank_point(camera: Camera3D, screen_position: Vector2) -> Vector2:
-	var normal := global_basis.x.normalized()
-	var plane := Plane(normal, normal.dot(crank_axis_position()))
-	var hit: Variant = plane.intersects_ray(
-		camera.project_ray_origin(screen_position), camera.project_ray_normal(screen_position)
+	var center := crank_axis_position()
+	var origin := camera.unproject_position(center)
+	var along_z := (
+		camera.unproject_position(center + global_basis.z.normalized() * CRANK_ARM) - origin
 	)
-	if hit == null:
+	var along_y := (
+		camera.unproject_position(center + global_basis.y.normalized() * CRANK_ARM) - origin
+	)
+	var determinant := along_z.cross(along_y)
+	if is_zero_approx(determinant):
 		return Vector2.INF
-	var local := to_local(hit) - to_local(crank_hub_position())
-	return Vector2(local.z, local.y)
+	var offset := screen_position - origin
+	var z := offset.cross(along_y) / determinant
+	var y := along_z.cross(offset) / determinant
+	return Vector2(z, y) * CRANK_ARM
 
 
+## Crank turn for a pointer move, in radians; forward is positive. A knob turned by
+## `angle` moves by the same angle in crank_point's Z/Y plane, whichever side the
+## camera is on.
 func crank_gesture(camera: Camera3D, previous: Vector2, current: Vector2) -> float:
 	var a := crank_point(camera, previous)
 	var b := crank_point(camera, current)
-	if not a.is_finite() or not b.is_finite() or minf(a.length(), b.length()) < 0.005:
+	if not a.is_finite() or not b.is_finite():
 		return 0.0
-	return a.angle_to(b) * _camera_side(camera)
+	if minf(a.length(), b.length()) < CRANK_DEAD_RADIUS:
+		return 0.0
+	return a.angle_to(b)
 
 
 func dial_position() -> Vector3:
-	return _dial_pivot.global_position
+	return _dial.global_position

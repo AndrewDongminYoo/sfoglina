@@ -4,7 +4,8 @@ extends "res://tests/harness.gd"
 ## roller a little at a time.
 
 const STEP := 1.0 / 60.0
-const START_THICKNESS := 0.003
+## Dough pressed flat by hand before its first pass (the user's usual 8 mm).
+const START_THICKNESS := 0.008
 
 
 func run(_tree: SceneTree) -> void:
@@ -43,6 +44,7 @@ func _crank(roller: RollerModel, angle: float) -> void:
 
 ## Feed through one complete pass at the current setting.
 func _finish_pass(roller: RollerModel) -> void:
+	roller.feed_again()
 	var start := roller.passes
 	var frames := 0
 	while roller.passes == start and frames < 20000:
@@ -56,10 +58,11 @@ func _finish_pass(roller: RollerModel) -> void:
 ## draft turns easily, a larger one is heavy, and too large a draft slips: the
 ## rollers cannot bite, so the crank turns and nothing goes in.
 func _crank_feel_follows_the_draft() -> void:
-	var easy := _roller()
+	# A 3.1 mm sheet (setting 2) against settings 4, 5, and 6: 42%, 52%, and 68%.
+	var easy := _roller_at(0.0031, 4)
 	expect(
 		easy.crank_load() == 0.0,
-		"one setting below fresh dough is easy (draft %.2f mm)" % (easy.draft() * 1000.0)
+		"skipping two settings is easy (draft %.0f%%)" % (easy.draft() * 100.0)
 	)
 	_crank(easy, 1.0)
 	expect(
@@ -67,11 +70,11 @@ func _crank_feel_follows_the_draft() -> void:
 		"an easy crank feeds radius x angle"
 	)
 
-	var heavy := _roller()
-	heavy.turn_dial(2)
+	var heavy := _roller_at(0.0031, 5)
 	var crank_load := heavy.crank_load()
 	expect(
-		crank_load > 0.0 and crank_load < 1.0, "a larger draft is heavy (load %.2f)" % crank_load
+		crank_load > 0.0 and crank_load < 1.0,
+		"skipping three settings is heavy (load %.2f)" % crank_load
 	)
 	_crank(heavy, 1.0)
 	expect(
@@ -79,24 +82,29 @@ func _crank_feel_follows_the_draft() -> void:
 		"a heavy crank feeds less than it is turned (%.4f)" % heavy.fed
 	)
 
-	var slipping := _roller()
-	slipping.turn_dial(RollerModel.GAPS.size() - 1)
-	expect(slipping.slipping(), "rolling fresh dough to the thinnest setting slips")
+	var slipping := _roller_at(0.0031, 6)
+	expect(slipping.slipping(), "skipping four settings slips")
 	_crank(slipping, 3.0)
 	expect(slipping.fed == 0.0 and not slipping.in_pass(), "a slipping crank feeds nothing")
 	expect(slipping.turned > 0.0, "a slipping crank still turns")
 	slipping.turn_dial(-1)
-	expect(slipping.dial == RollerModel.GAPS.size() - 2, "slipping does not lock the dial")
+	expect(slipping.dial == 5, "slipping does not lock the dial")
 
 
-## In practice the dial is turned two settings at a time, through three or four of
-## the nine. That must stay easy all the way down.
+func _roller_at(thickness: float, setting: int) -> RollerModel:
+	var roller := RollerModel.new(SheetModel.create(16, 24, 0.005, thickness, 1.0))
+	roller.turn_dial(setting)
+	return roller
+
+
+## In practice the dial is turned about two settings at a time. From the first pass
+## at setting 0 that must stay easy all the way down to the thinnest setting.
 func _skipping_two_settings_stays_easy() -> void:
-	var roller := _roller()
+	var roller := RollerModel.new(SheetModel.create(16, 12, 0.005, START_THICKNESS, 1.0))
 	_finish_pass(roller)
 	var easy := true
-	for _setting in range(2, RollerModel.GAPS.size(), 2):
-		roller.turn_dial(2)
+	for steps in [2, 2, 2, 2, 1]:
+		roller.turn_dial(steps)
 		if roller.crank_load() > 0.0:
 			easy = false
 		_finish_pass(roller)
@@ -104,9 +112,9 @@ func _skipping_two_settings_stays_easy() -> void:
 	expect(roller.dial == RollerModel.GAPS.size() - 1, "the ladder reaches the thinnest setting")
 
 
-## The widest setting is where dough is folded and rolled again and again. Dough
-## folded two or three times must still go through it, easily; the draft limit
-## applies from the second setting on.
+## The first two settings are where dough is folded and rolled again and again.
+## Dough folded two or three times must still go through them, easily; the draft
+## limit applies from setting 2 on.
 func _widest_setting_takes_folded_dough() -> void:
 	for folds in [2, 3]:
 		var roller := _roller()
@@ -125,11 +133,17 @@ func _widest_setting_takes_folded_dough() -> void:
 			roller.sheet.thickest() <= roller.gap() * (1.0 + 1e-6),
 			"dough folded %d times comes out at the widest gap" % folds
 		)
+	var lamination := _roller_at(0.0048, 1)
+	lamination.sheet.fold(lamination.sheet.length_cells / 2)
+	expect(
+		not lamination.slipping() and lamination.crank_load() == 0.0,
+		"a sheet folded in half turns easily at setting 1"
+	)
 	var narrow := _roller()
 	narrow.sheet.fold(narrow.sheet.length_cells / 2)
 	narrow.sheet.fold(narrow.sheet.length_cells / 2)
-	narrow.turn_dial(1)
-	expect(narrow.slipping(), "the same folded dough still slips at the second setting")
+	narrow.turn_dial(RollerModel.FREE_SETTINGS)
+	expect(narrow.slipping(), "the same folded dough still slips after the free settings")
 
 
 func _dial_gesture_steps_by_angle() -> void:
@@ -229,6 +243,9 @@ func _cranking_past_a_pass_leaves_the_dial_free() -> void:
 		roller.advance(STEP)
 		frames += 1
 	_crank(roller, 3.0)
+	expect(not roller.in_pass(), "with the sheet out on the bench, the crank spins idle")
+	roller.feed_again()
+	_crank(roller, 3.0)
 	expect(not roller.in_pass(), "with nothing to roll at this gap, the crank spins idle")
 	roller.turn_dial(1)
 	expect(roller.dial == 1, "the dial turns after a pass even if the crank kept going")
@@ -256,17 +273,20 @@ func _angle_delta_follows_the_mouse() -> void:
 
 ## Row 0 leads: before a pass it sits on the roller line, and during a pass it is
 ## `fed` beyond it.
+## A finished pass leaves the sheet out of the machine. Only feed_again puts it
+## back, and that changes neither the sheet nor the pass count.
 func _sheet_moves_through_the_roller_line() -> void:
 	var roller := _roller()
-	var roller_z := -0.06
-	var row0 := func() -> float:
-		return roller.sheet_center_z(roller_z) - roller.sheet.length() * 0.5
-	expect(absf(row0.call() - roller_z) < 1e-9, "before a pass, row 0 is at the rollers")
+	expect(roller.loaded, "a new sheet starts in the top of the machine")
+	_finish_pass(roller)
+	expect(not roller.loaded, "a finished pass leaves the sheet out")
+	var before := roller.sheet.thickness.duplicate()
+	var turned := roller.turned
 	_crank(roller, 2.0)
-	expect(
-		absf(row0.call() - (roller_z - roller.fed)) < 1e-9,
-		"during a pass, row 0 is `fed` beyond the rollers"
-	)
+	expect(roller.fed == 0.0 and roller.turned > turned, "an empty machine spins idle")
+	roller.feed_again()
+	expect(roller.loaded and roller.passes == 1, "feeding again keeps the pass count")
+	expect(roller.sheet.thickness == before, "feeding again does not change the sheet")
 
 
 ## A fast drag sends few, far-apart mouse events. Each step stays under pi, so the

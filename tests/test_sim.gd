@@ -42,6 +42,7 @@ func run(_tree: SceneTree) -> void:
 	_wet_fold_bonds()
 	_dry_fold_laminates()
 	_uneven_fold_keeps_single_layer_rows()
+	_reverse_rows_turns_the_sheet_around()
 	_laminated_survives_rolling()
 
 
@@ -311,6 +312,31 @@ func _uneven_fold_keeps_single_layer_rows() -> void:
 		_close(sheet.thickness[sheet.index(6, 0)], START_THICKNESS * 2.0),
 		"rows at the fold are two layers"
 	)
+
+
+## The fold control turns a folded sheet around so the crease goes in first.
+func _reverse_rows_turns_the_sheet_around() -> void:
+	var sheet := _fresh()
+	sheet.fold(3)
+	var before := sheet.volume()
+	var last := sheet.length_cells - 1
+	var crease := sheet.thickness[sheet.index(last, 0)]
+	var far := sheet.thickness[sheet.index(0, 0)]
+	sheet.moisture[sheet.index(0, 1)] = 0.6
+	sheet.moisture[sheet.index(0, 2)] = SheetModel.BRITTLE_MOISTURE - 0.1
+	sheet.bend(PackedInt32Array([sheet.index(0, 2)]), 1000.0)
+	expect(sheet.broken[sheet.index(0, 2)] == 1, "the brittle cell broke")
+	sheet.reverse_rows()
+	expect(sheet.broken[sheet.index(last, 2)] == 1, "damage turns with its cell")
+	expect(sheet.broken[sheet.index(0, 2)] == 0, "damage does not stay at the old row")
+	expect(_close(sheet.thickness[sheet.index(0, 0)], crease), "the crease row becomes row 0")
+	expect(_close(sheet.thickness[sheet.index(last, 0)], far), "the far end becomes the last row")
+	expect(_close(sheet.moisture[sheet.index(last, 1)], 0.6), "moisture turns with its cell")
+	expect(_close(sheet.volume(), before), "turning the sheet around keeps volume")
+	var broken_before := sheet.broken.count(1)
+	sheet.reverse_rows()
+	expect(_close(sheet.moisture[sheet.index(0, 1)], 0.6), "turning it twice restores the order")
+	expect(sheet.broken.count(1) == broken_before, "turning it twice keeps the damage")
 
 
 func _laminated_survives_rolling() -> void:

@@ -19,6 +19,13 @@ const WHITE_PATTERN_SECONDS := 720.0
 ## The dry sheet must lift off over at least this much more length, in meters,
 ## so the difference is visible, not only measurable.
 const VISIBLE_MARGIN := 0.01
+## The machine's entry path in sheet-local Z and Y: the roller gap at 105 mm, up
+## through the slot on top, over the back of the machine, and down to the bench.
+const ENTRY_PATH: Array[Vector2] = [
+	Vector2(0.0, 0.105), Vector2(0.0, 0.14), Vector2(0.04, 0.145), Vector2(0.2, 0.0)
+]
+## Feed per frame of a crank turned at half its top speed, as in the preview.
+const FEED_PER_FRAME := RollerModel.ROLLER_RADIUS * RollerModel.MAX_CRANK_SPEED * STEP * 0.5
 
 
 func run(_tree: SceneTree) -> void:
@@ -33,6 +40,10 @@ func run(_tree: SceneTree) -> void:
 	_drying_sheet_lifts_off_further()
 	_thicker_sheet_lifts_off_further()
 	_lifting_breaks_only_brittle_dough()
+	_fed_sheet_hangs_and_lands()
+	_progressive_feed_does_not_kick()
+	_side_lift_keeps_the_bench_offset()
+	_drying_sheet_hangs_stiffer()
 
 
 func _sheet(thickness: float = THICKNESS) -> SheetModel:
@@ -160,6 +171,165 @@ func _lifting_breaks_only_brittle_dough() -> void:
 			expect(count > 0, "lifting brittle dough breaks it")
 		else:
 			expect(count == 0, "lifting %s dough breaks nothing" % case[0])
+
+
+## Feed a sheet through the gap up to `upto` meters, then stop the crank for
+## `settle` frames. Returns the grid and the most it stretched on the way.
+func _feed(sheet: SheetModel, upto: float, settle: int) -> Array:
+	var grid := SagGrid.new(sheet)
+	var path := PackedVector2Array(ENTRY_PATH)
+	var fed := 0.0
+	var stretch := 1.0
+	while fed < upto:
+		fed = minf(upto, fed + FEED_PER_FRAME)
+		grid.feed(path, fed)
+		grid.step(STEP)
+		stretch = maxf(stretch, _max_stretch(grid))
+	for frame in settle:
+		grid.feed(path, fed)
+		grid.step(STEP)
+	return [grid, stretch]
+
+
+## A sheet laid on the bench in front of the machine sits at `lay_offset` along Z.
+## Holding a side edge once wrote every node back at its centered rest Z, so the
+## whole sheet jumped toward the machine on the first step.
+func _side_lift_keeps_the_bench_offset() -> void:
+	for edge in [SagGrid.Edge.FIRST_COLUMN, SagGrid.Edge.LAST_COLUMN]:
+		var grid := SagGrid.new(_sheet())
+		grid.lay_offset = -0.1
+		grid.rebuild()
+		var before := _mean_z(grid)
+		grid.hold_edge(edge)
+		grid.step(STEP)
+		var moved := absf(_mean_z(grid) - before)
+		expect(
+			moved < 0.001, "holding side edge %d keeps the sheet in place (%.4f m)" % [edge, moved]
+		)
+
+
+func _mean_z(grid: SagGrid) -> float:
+	var total := 0.0
+	for p in grid.position:
+		total += p.z
+	return total / grid.position.size()
+
+
+## A pass as the preview runs it: each frame rolls the next rows, rebuilds the grid,
+## moves the feed, and steps. The other feed cases roll the sheet first, so only
+## this one goes through the rebuild during a pass. A node freed from the guide
+## must not jump.
+func _progressive_feed_does_not_kick() -> void:
+	var sheet := _sheet()
+	var grid := SagGrid.new(sheet)
+	var path := PackedVector2Array(ENTRY_PATH)
+	var fed := 0.0
+	var worst := 0.0
+	var frames := 0
+	while fed < sheet.length() and frames < 2000:
+		fed += FEED_PER_FRAME
+		if sheet.roll(0.0015, fed):
+			grid.rebuild()
+		grid.feed(path, fed)
+		worst = maxf(worst, _step_and_measure(grid))
+		frames += 1
+	print("progressive feed: frames=%d worst move=%.4f" % [frames, worst])
+	expect(frames < 2000, "the progressive pass ends")
+	expect(worst < 0.01, "no node jumps during a progressive pass (%.4f m)" % worst)
+
+
+## Step once and return the largest distance any chain node moved.
+func _step_and_measure(grid: SagGrid) -> float:
+	var before := PackedVector2Array()
+	for k in grid.chain_count():
+		before.append(Vector2(grid.chain_along(k), grid.chain_height(k)))
+	grid.step(STEP)
+	var most := 0.0
+	for k in mini(before.size(), grid.chain_count()):
+		var after := Vector2(grid.chain_along(k), grid.chain_height(k))
+		most = maxf(most, after.distance_to(before[k]))
+	return most
+
+
+## The fed part hangs from the gap, reaches the bench, and lies down in front of
+## the machine; the part not yet fed stays on the entry path.
+func _fed_sheet_hangs_and_lands() -> void:
+	var sheet := _sheet()
+	sheet.roll(0.0015)
+	var fed := 0.2
+	var result := _feed(sheet, fed, 60)
+	var grid: SagGrid = result[0]
+	var middle := grid.columns / 2
+	print("feed: length=%.3f stretch=%.3f" % [sheet.length(), result[1]])
+	expect(result[1] < 1.05, "feeding stretches the sheet by under 5%% (%.3f)" % result[1])
+	var lowest := INF
+	var back_step := 0.0
+	for row in grid.rows:
+		var p := grid.position[grid.index(row, middle)]
+		lowest = minf(lowest, p.y)
+		if row > 0:
+			back_step = maxf(back_step, grid.position[grid.index(row - 1, middle)].z - p.z)
+	expect(lowest >= 0.0, "no node goes below the bench (%.5f)" % lowest)
+	expect(
+		back_step < 1e-5,
+		"going from row 0 to the gap, the sheet never doubles back (%.6f)" % back_step
+	)
+	var lead := grid.position[grid.index(0, middle)]
+	expect(lead.z < -0.02 and lead.y < 0.001, "row 0 lies on the bench in front (%s)" % lead)
+	# A row still above the gap sits on the entry path.
+	var spacing := sheet.length() / (grid.rows - 1)
+	var row := ceili((fed + 0.02) / spacing)
+	var on_path := grid.position[grid.index(row, middle)]
+	var expected := _path_point(row * spacing - fed)
+	expect(
+		Vector2(on_path.z, on_path.y).distance_to(expected) < 1e-4,
+		"the unfed part follows the entry path (%s vs %s)" % [on_path, expected]
+	)
+	grid.release()
+	for frame in RELEASE_FRAMES:
+		grid.step(STEP)
+	expect(_max_stretch(grid) < 1.05, "after the feed ends the sheet settles unstretched")
+
+
+## The pair experiment 1 compares, hanging from the gap: the sheet at the
+## white-pattern stage is stiffer, so it curves onto the bench over a wider bend
+## and first touches the bench further in front of the gap.
+func _drying_sheet_hangs_stiffer() -> void:
+	var landing := []
+	for seconds in [0.0, WHITE_PATTERN_SECONDS]:
+		var sheet := _sheet()
+		sheet.roll(0.0015)
+		sheet.dry(seconds, false)
+		var grid: SagGrid = _feed(sheet, 0.15, 60)[0]
+		landing.append(_landing_distance(grid))
+	print("landing fresh=%.4f drying=%.4f" % [landing[0], landing[1]])
+	expect(
+		landing[1] - landing[0] >= 0.005,
+		(
+			"a sheet at the white-pattern stage lands further out (%.4f vs %.4f)"
+			% [landing[1], landing[0]]
+		)
+	)
+
+
+## Distance in front of the gap where the hanging part first rests on the bench.
+func _landing_distance(grid: SagGrid) -> float:
+	var middle := grid.columns / 2
+	for row in range(grid.rows - 1, -1, -1):
+		var p := grid.position[grid.index(row, middle)]
+		if p.y <= 0.0005 and p.z < ENTRY_PATH[0].x - 1e-4:
+			return ENTRY_PATH[0].x - p.z
+	return INF
+
+
+func _path_point(distance: float) -> Vector2:
+	var left := distance
+	for k in ENTRY_PATH.size() - 1:
+		var segment := ENTRY_PATH[k].distance_to(ENTRY_PATH[k + 1])
+		if left <= segment:
+			return ENTRY_PATH[k].lerp(ENTRY_PATH[k + 1], left / segment)
+		left -= segment
+	return ENTRY_PATH[-1] + Vector2(left, 0.0)
 
 
 func _highest(grid: SagGrid) -> float:

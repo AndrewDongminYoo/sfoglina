@@ -219,6 +219,34 @@ func fold(at_row: int) -> void:
 	_refresh_broken()
 
 
+## Turn the sheet end for end on the bench: the last row becomes row 0. fold()
+## leaves the crease in the last row, and the folded edge goes into the machine
+## first, so the fold control turns the sheet around after folding. Every cell keeps
+## its state, and damage intervals are mirrored with it.
+func reverse_rows() -> void:
+	var new_thickness := PackedFloat32Array()
+	var new_moisture := PackedFloat32Array()
+	var new_laminated := PackedByteArray()
+	new_thickness.resize(thickness.size())
+	new_moisture.resize(moisture.size())
+	new_laminated.resize(laminated.size())
+	for row in length_cells:
+		for column in width_cells:
+			var from := index(length_cells - 1 - row, column)
+			var to := index(row, column)
+			new_thickness[to] = thickness[from]
+			new_moisture[to] = moisture[from]
+			new_laminated[to] = laminated[from]
+	thickness = new_thickness
+	moisture = new_moisture
+	laminated = new_laminated
+	for column in width_cells:
+		for i in _damage[column].size():
+			var span := _damage[column][i]
+			_damage[column][i] = Vector2(length_cells - span.y, length_cells - span.x)
+	_refresh_broken()
+
+
 func _is_edge(row: int, column: int) -> bool:
 	return row == 0 or row == length_cells - 1 or column == 0 or column == width_cells - 1
 
