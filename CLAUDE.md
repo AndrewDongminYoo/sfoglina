@@ -6,6 +6,7 @@ The product brief is `PRODUCT.md`. The current work is experiment 1, planned in 
 ## Commands
 
 ```bash
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
@@ -16,6 +17,19 @@ trunk check
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
+
+## Play experiment 1
+
+Run the project (F6 for `scenes/experiment_1.tscn`, or F5 for the main scene).
+Use the A/B buttons to load either sheet into the same roller; the other rests on the left.
+Drag an edge upward to lift, drag clockwise around the crank to feed, and turn the dial in either direction to change the gap.
+The panel shows the current roller gap in millimeters, marked as a provisional value.
+Use Fold to fold the active sheet in half and Reset to restore both samples.
+Finish a pass before switching sheets or folding.
+The clock is frozen by default for repeatable comparison; the clock toggle enables real-time bench drying between passes.
+A is fresh and B has 840 seconds of simulated bench drying; the experiment hides these state labels.
+Both must still fold and roll, while B resists cranking and sags less.
+Moisture grip and load values are experimental tuning, not measurements.
 
 ## Rules
 
