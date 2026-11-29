@@ -578,7 +578,9 @@ func _write_profile() -> void:
 			if _across_rows():
 				position[i] = Vector3(rest[i].x, _height[k], along)
 			else:
-				position[i] = Vector3(along, _height[k], rest[i].z)
+				# A sheet laid on the bench sits at lay_offset along Z; keep it there.
+				var z := rest[i].z + (0.0 if _feeding else lay_offset)
+				position[i] = Vector3(along, _height[k], z)
 
 
 func _chain_index(row: int, column: int) -> int:

@@ -42,6 +42,7 @@ func run(_tree: SceneTree) -> void:
 	_lifting_breaks_only_brittle_dough()
 	_fed_sheet_hangs_and_lands()
 	_progressive_feed_does_not_kick()
+	_side_lift_keeps_the_bench_offset()
 	_drying_sheet_hangs_stiffer()
 
 
@@ -188,6 +189,30 @@ func _feed(sheet: SheetModel, upto: float, settle: int) -> Array:
 		grid.feed(path, fed)
 		grid.step(STEP)
 	return [grid, stretch]
+
+
+## A sheet laid on the bench in front of the machine sits at `lay_offset` along Z.
+## Holding a side edge once wrote every node back at its centered rest Z, so the
+## whole sheet jumped toward the machine on the first step.
+func _side_lift_keeps_the_bench_offset() -> void:
+	for edge in [SagGrid.Edge.FIRST_COLUMN, SagGrid.Edge.LAST_COLUMN]:
+		var grid := SagGrid.new(_sheet())
+		grid.lay_offset = -0.1
+		grid.rebuild()
+		var before := _mean_z(grid)
+		grid.hold_edge(edge)
+		grid.step(STEP)
+		var moved := absf(_mean_z(grid) - before)
+		expect(
+			moved < 0.001, "holding side edge %d keeps the sheet in place (%.4f m)" % [edge, moved]
+		)
+
+
+func _mean_z(grid: SagGrid) -> float:
+	var total := 0.0
+	for p in grid.position:
+		total += p.z
+	return total / grid.position.size()
 
 
 ## A pass as the preview runs it: each frame rolls the next rows, rebuilds the grid,
