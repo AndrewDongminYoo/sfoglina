@@ -32,6 +32,7 @@ func run(_tree: SceneTree) -> void:
 	_lift_is_capped()
 	_drying_sheet_lifts_off_further()
 	_thicker_sheet_lifts_off_further()
+	_lifting_breaks_only_brittle_dough()
 
 
 func _sheet(thickness: float = THICKNESS) -> SheetModel:
@@ -138,6 +139,27 @@ func _thicker_sheet_lifts_off_further() -> void:
 	var b := thick.lift_off_length()
 	print("lift-off thin=%.4f thick=%.4f" % [a, b])
 	expect(b > a, "a thicker sheet lifts off further (%.4f vs %.4f)" % [b, a])
+
+
+## Lifting the edge bends the sheet hardest next to the fingers. Fresh dough and
+## dough at the white-pattern stage take it; dough past the brittle stage breaks.
+func _lifting_breaks_only_brittle_dough() -> void:
+	for case in [["fresh", 0.0], ["white pattern", WHITE_PATTERN_SECONDS], ["brittle", 1800.0]]:
+		var sheet := _sheet()
+		sheet.dry(case[1], false)
+		var grid := SagGrid.new(sheet)
+		grid.hold_edge(SagGrid.Edge.FIRST_ROW)
+		var sharpest := 0.0
+		for frame in RAMP_FRAMES + HOLD_FRAMES:
+			grid.set_lift(LIFT * minf(1.0, float(frame + 1) / RAMP_FRAMES))
+			grid.step(STEP)
+			sharpest = maxf(sharpest, grid.max_curvature())
+		var count := sheet.broken.count(1)
+		print("%s: sharpest bend=%.1f /m broken cells=%d" % [case[0], sharpest, count])
+		if case[0] == "brittle":
+			expect(count > 0, "lifting brittle dough breaks it")
+		else:
+			expect(count == 0, "lifting %s dough breaks nothing" % case[0])
 
 
 func _highest(grid: SagGrid) -> float:

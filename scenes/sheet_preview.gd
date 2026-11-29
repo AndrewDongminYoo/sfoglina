@@ -3,8 +3,8 @@ extends Node3D
 ## Preview: one sheet on a bench, the hand-cranked roller at its far end, a fixed
 ## oblique camera, and a debug panel.
 ## - Press near a sheet edge and drag up to lift it; release to put it down.
-## - Press the crank knob and drag around the crank to feed the sheet through.
-## - Click the dial to make the gap thinner; right-click to make it thicker.
+## - Press the crank and drag around it to feed the sheet through.
+## - Press the dial and drag around it: clockwise makes the gap thinner.
 ##
 ## Capture mode renders one frame to a PNG and quits. User arguments:
 ##   --capture=<path>    write the PNG and quit
@@ -12,6 +12,9 @@ extends Node3D
 ##   --dry-seconds=<s>   dry the sheet on the open bench (edges dry faster)
 ##   --fold              fold the sheet in half
 ##   --lift=<meters>     hold the far edge at this height and let the sheet settle
+##   --near              with --lift, hold the near edge instead; the far edge is
+##                       next to the rollers, which hide it from the side camera
+##   --dial=<steps>      turn the dial this many settings thinner first
 ##   --crank=<radians>   turn the crank this far at the current dial setting
 ##   --closeup           move the camera to the sheet edge
 ##   --side              look at the sheet from the side
@@ -33,8 +36,7 @@ const LIFT_PER_PIXEL := 0.0003
 const ROLLER_Z := -0.06
 ## Screen distance, in pixels, within which a press hits the crank knob or the dial.
 const HANDLE_REACH := 28.0
-## Pointer moves this close to the crank hub on screen are ignored.
-const CRANK_DEAD_RADIUS := 10.0
+const DIAL_DEAD_RADIUS := 6.0
 
 var _sheet_mesh := SheetMesh.new()
 var _rig := RollerRig.new()
@@ -46,7 +48,9 @@ var _roller_label := Label.new()
 var _holding := false
 var _cranking := false
 var _grab_mouse_y := 0.0
-var _crank_mouse := Vector2.ZERO
+var _dialing := false
+## Pointer position at the last crank or dial gesture event.
+var _gesture_mouse := Vector2.ZERO
 var _settle_frames_left := 0
 
 
@@ -61,10 +65,14 @@ func _ready() -> void:
 		_dry(float(options["dry-seconds"]))
 	if options.has("fold"):
 		_fold()
+	if options.has("dial"):
+		_roller.turn_dial(int(options["dial"]))
 	if options.has("crank"):
 		_crank_now(float(options["crank"]))
 	if options.has("lift"):
-		_sheet_mesh.grid.lift_edge(float(options["lift"]), LIFT_SETTLE_STEPS)
+		var edge := SagGrid.Edge.LAST_ROW if options.has("near") else SagGrid.Edge.FIRST_ROW
+		_sheet_mesh.grid.lift_edge(float(options["lift"]), LIFT_SETTLE_STEPS, GRID_STEP, edge)
+		_sheet_mesh.refresh_state()
 		_sheet_mesh.redraw()
 	if options.has("closeup"):
 		# The sheet edge is a few centimeters away, closer than the default near plane.
@@ -72,8 +80,8 @@ func _ready() -> void:
 		_camera.position = Vector3(0.0, 0.012, 0.06)
 		_camera.look_at(Vector3(0.0, 0.003, 0.03))
 	if options.has("side"):
-		_camera.position = Vector3(0.24, 0.04, -0.01)
-		_camera.look_at(Vector3(0.0, 0.012, -0.01))
+		_camera.position = Vector3(0.24, 0.04, 0.02)
+		_camera.look_at(Vector3(0.0, 0.012, 0.02))
 	if options.has("capture"):
 		_capture(String(options["capture"]))
 
@@ -182,7 +190,7 @@ func _dry(seconds: float) -> void:
 
 
 func _fold() -> void:
-	if _roller.in_pass():
+	if _roller.in_pass() or _sheet_mesh.sheet.length_cells < 2:
 		return
 	_sheet_mesh.sheet.fold(_sheet_mesh.sheet.length_cells / 2)
 	# A rebuilt grid has new node indices, so a held edge is let go.
@@ -214,23 +222,30 @@ func _physics_process(_delta: float) -> void:
 	if not _holding and _settle_frames_left <= 0:
 		return
 	_settle_frames_left -= 1
-	_sheet_mesh.grid.step(GRID_STEP)
+	if _sheet_mesh.grid.step(GRID_STEP):
+		_sheet_mesh.refresh_state()
 	_sheet_mesh.redraw()
 
 
 func _place_sheet() -> void:
 	_sheet_mesh.position.z = _roller.sheet_center_z(ROLLER_Z)
-	_rig.set_crank_angle(_roller.turned)
+	_rig.set_crank_angle(_roller.turned, _camera)
+	_rig.set_dial_angle(_roller.dial * RollerModel.DIAL_STEP_ANGLE)
 	_update_roller_label()
+
+
+## Release must also arrive when a drag ends over a UI control.
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			_release()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_RIGHT and button.pressed:
-			if _near(_rig.dial_position(), button.position):
-				_roller.turn_dial(-1)
-		elif button.button_index == MOUSE_BUTTON_LEFT:
+		if button.button_index == MOUSE_BUTTON_LEFT:
 			if button.pressed:
 				_press(button.position)
 			else:
@@ -240,23 +255,38 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _holding:
 			_sheet_mesh.grid.set_lift((_grab_mouse_y - motion.position.y) * LIFT_PER_PIXEL)
 		elif _cranking:
-			var hub := _camera.unproject_position(_rig.crank_hub_position())
-			_roller.crank(
-				RollerModel.angle_delta(hub, _crank_mouse, motion.position, CRANK_DEAD_RADIUS)
+			_roller.crank(_rig.crank_gesture(_camera, _gesture_mouse, motion.position))
+			_gesture_mouse = motion.position
+		elif _dialing:
+			var dial_hub := _camera.unproject_position(_rig.dial_position())
+			_roller.dial_gesture(
+				RollerModel.angle_delta(dial_hub, _gesture_mouse, motion.position, DIAL_DEAD_RADIUS)
 			)
-			_crank_mouse = motion.position
+			_gesture_mouse = motion.position
+			_place_sheet()
 
 
 ## The crank and the dial sit next to the far sheet edge, so they are hit-tested
 ## before the edge grab.
 func _press(screen_position: Vector2) -> void:
-	if _near(_rig.crank_knob_position(), screen_position):
+	if _on_crank(screen_position):
 		_cranking = true
-		_crank_mouse = screen_position
+		_gesture_mouse = screen_position
 	elif _near(_rig.dial_position(), screen_position):
-		_roller.turn_dial(1)
+		# The dial turns by a drag around it, like the crank, not by taps: a tap
+		# could jump several settings at once without the hand noticing.
+		_dialing = true
+		_gesture_mouse = screen_position
 	elif not _roller.in_pass():
 		_grab(screen_position)
+
+
+## A press anywhere on the circle the crank sweeps grabs it. Pressing the knob
+## alone was not enough: at some angles the knob swings behind the side plate and
+## into the bench, and with a sheet in the rollers nothing else could be pressed.
+func _on_crank(screen_position: Vector2) -> bool:
+	var point := _rig.crank_point(_camera, screen_position)
+	return point.is_finite() and point.length() <= RollerRig.CRANK_ARM + 0.01
 
 
 func _near(world_position: Vector3, screen_position: Vector2) -> bool:
@@ -282,6 +312,7 @@ func _grab(screen_position: Vector2) -> void:
 
 func _release() -> void:
 	_cranking = false
+	_dialing = false
 	if not _holding:
 		return
 	_holding = false
@@ -301,6 +332,16 @@ func _update_roller_label() -> void:
 		"Dial %d: gap %.1f mm (unmeasured) / passes %d"
 		% [_roller.dial + 1, _roller.gap() * 1000.0, _roller.passes]
 	)
+	# The dial and the edge grab wait while the sheet is in the rollers; say so.
+	if _roller.in_pass():
+		_roller_label.text += "\nIn the rollers: turn the crank to finish the pass"
+	elif not _roller.can_feed():
+		_roller_label.text += "\nNothing to roll at this setting: turn the dial thinner"
+	if _roller.can_feed():
+		if not _roller.in_pass() and _roller.slipping():
+			_roller_label.text += "\nRollers cannot grip: try a wider gap or another sheet"
+		elif _roller.crank_load() > 0.0:
+			_roller_label.text += "\nHeavy crank (load %d%%)" % roundi(_roller.crank_load() * 100.0)
 
 
 ## Shaders compile when first drawn, so render several frames before reading back.

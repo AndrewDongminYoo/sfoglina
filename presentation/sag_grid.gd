@@ -50,6 +50,8 @@ const REFERENCE_SPACING := 0.01
 ## bench over a visibly longer span than a fresh sheet of the same thickness.
 const BEND_MODULUS := 2.0e5
 const DRY_STIFFENING := 8.0
+## Bending stiffness of a broken line: next to nothing, so it acts as a hinge.
+const BROKEN_STIFFNESS := 1.0
 
 var sheet: SheetModel
 ## Grid node count across (X) and along (Z) the sheet.
@@ -106,7 +108,7 @@ func refresh_from_sheet() -> void:
 		var i := _middle_node(k)
 		var spacing := _node_spacing(k)
 		_inverse_mass[k] = (REFERENCE_THICKNESS * REFERENCE_SPACING) / (thickness_at(i) * spacing)
-		_bend_compliance[k] = 1.0 / bend_stiffness(i, spacing)
+		_bend_compliance[k] = 1.0 / _bend_stiffness(i, spacing)
 
 
 func index(row: int, column: int) -> int:
@@ -126,16 +128,24 @@ func thickness_at(i: int) -> float:
 	return SheetVisual.corner_height(sheet, row, column)
 
 
-func moisture_at(i: int) -> float:
+func _moisture_at(i: int) -> float:
+	return sheet.moisture[_cell_at(i)]
+
+
+## The SheetModel cell under grid node `i`.
+func _cell_at(i: int) -> int:
 	var uv := uv_at(i)
 	var row := clampi(floori(uv.y * sheet.length_cells), 0, sheet.length_cells - 1)
 	var column := clampi(floori(uv.x * sheet.width_cells), 0, sheet.width_cells - 1)
-	return sheet.moisture[sheet.index(row, column)]
+	return sheet.index(row, column)
 
 
-func bend_stiffness(i: int, spacing: float) -> float:
+## A broken line has nothing left to resist bending, so the sheet folds there.
+func _bend_stiffness(i: int, spacing: float) -> float:
+	if sheet.broken[_cell_at(i)] == 1:
+		return BROKEN_STIFFNESS
 	var ratio := thickness_at(i) / spacing
-	return BEND_MODULUS * ratio * ratio * ratio * exp(DRY_STIFFENING * (1.0 - moisture_at(i)))
+	return BEND_MODULUS * ratio * ratio * ratio * exp(DRY_STIFFENING * (1.0 - _moisture_at(i)))
 
 
 ## Rest spacing around chain node k: the mean of its two segments.
@@ -218,19 +228,75 @@ func lift_off_length(contact_height: float = 0.0005) -> float:
 	return length
 
 
-## Hold the first row and raise it to `height` over 60 steps, then keep it there.
-func lift_edge(height: float, steps: int, dt: float = 1.0 / 60.0) -> void:
-	hold_edge(Edge.FIRST_ROW)
+## Hold `edge` and raise it to `height` over 60 steps, then keep it there.
+## Returns true when the lift broke brittle dough.
+func lift_edge(
+	height: float, steps: int, dt: float = 1.0 / 60.0, edge: Edge = Edge.FIRST_ROW
+) -> bool:
+	hold_edge(edge)
+	var broke := false
 	for n in steps:
 		set_lift(height * minf(1.0, float(n + 1) / 60.0))
-		step(dt)
+		if step(dt):
+			broke = true
+	return broke
 
 
-func step(dt: float) -> void:
+## Returns true when a bend broke brittle dough, so the caller refreshes the state
+## texture.
+func step(dt: float) -> bool:
 	for n in SUBSTEPS:
 		_lift = move_toward(_lift, _target_lift, MAX_LIFT_SPEED * dt / SUBSTEPS)
 		_substep(dt / SUBSTEPS)
 	_write_profile()
+	return _break_sharp_bends()
+
+
+## Sharpest bend along the chain, as curvature (1 / radius) in 1/m.
+func max_curvature() -> float:
+	var sharpest := 0.0
+	for k in range(1, chain_count() - 1):
+		sharpest = maxf(sharpest, _curvature(k))
+	return sharpest
+
+
+## Curvature at chain node k from the second difference of its neighbors.
+func _curvature(k: int) -> float:
+	var spacing := _node_spacing(k)
+	var second := Vector2(
+		_along[k - 1] - 2.0 * _along[k] + _along[k + 1],
+		_height[k - 1] - 2.0 * _height[k] + _height[k + 1]
+	)
+	return second.length() / (spacing * spacing)
+
+
+## Hand each chain node's curvature to the model, for the cells of its grid line.
+## The model decides whether brittle dough breaks. A new break makes that line a
+## hinge, so stiffness is read again.
+func _break_sharp_bends() -> bool:
+	var broke := false
+	for k in range(1, chain_count() - 1):
+		var curvature := _curvature(k)
+		if curvature <= 0.0:
+			continue
+		if sheet.bend(_line_cells(k), curvature):
+			broke = true
+	if broke:
+		refresh_from_sheet()
+	return broke
+
+
+## The SheetModel cells under the grid line of chain node k.
+func _line_cells(k: int) -> PackedInt32Array:
+	var cells := PackedInt32Array()
+	var line := _line_of(k)
+	var count := columns if _across_rows() else rows
+	for n in count:
+		var i := index(line, n) if _across_rows() else index(n, line)
+		var cell := _cell_at(i)
+		if not cells.has(cell):
+			cells.append(cell)
+	return cells
 
 
 func _substep(dt: float) -> void:

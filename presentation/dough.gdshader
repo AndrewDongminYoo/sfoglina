@@ -1,7 +1,8 @@
 shader_type spatial;
 
 // Fresh pasta dough. The state texture comes from SheetVisual.build_state_image:
-// R is moisture (1 fresh, 0 dry), G is 1 where a fold did not bond.
+// R is moisture (1 fresh, 0 dry), G is 1 where a fold did not bond, B is 1 where
+// brittle dough broke.
 // No source_color hint on the state: its values are data, not colors.
 uniform sampler2D state : filter_linear, repeat_disable;
 uniform float white_pattern_moisture = 0.8;
@@ -28,6 +29,8 @@ uniform float crack_depth = 0.006;
 // Notches per meter along the edge: a fine ragged fray with a few narrow splits.
 uniform float split_frequency = 250.0;
 uniform float fray_frequency = 1500.0;
+// Noise cells per meter on the edge of a break.
+uniform float break_frequency = 700.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -56,9 +59,10 @@ float fbm(vec2 p) {
 }
 
 void fragment() {
-	vec2 cell_state = texture(state, UV).rg;
+	vec3 cell_state = texture(state, UV).rgb;
 	float moisture = cell_state.r;
 	float laminated = cell_state.g;
+	float broken = cell_state.b;
 
 	// Distance to the nearest edge, and the position along that edge, in meters.
 	vec2 from_edge = min(UV, 1.0 - UV) * sheet_size;
@@ -82,6 +86,15 @@ void fragment() {
 	vec2 surface = wall
 		? vec2(along_edge, UV2.y * 0.003)
 		: (UV - 0.5) * sheet_size;
+
+	// A break shows as a ragged crack through the broken cells. The filtered state
+	// fades across a cell boundary; noise on the cut turns that fade into a torn line.
+	if (broken > 0.0) {
+		float tear = fbm(surface * break_frequency);
+		if (broken > 0.55 + 0.5 * (tear - 0.5)) {
+			discard;
+		}
+	}
 
 	// 0 above the white-pattern threshold, 1 when fully dry.
 	float dryness = clamp((white_pattern_moisture - moisture) / white_pattern_moisture, 0.0, 1.0);
