@@ -12,6 +12,7 @@ func run(_tree: SceneTree) -> void:
 	_triangles_face_their_normals()
 	_walls_are_marked_and_reach_the_top()
 	_folded_sheet_marks_laminated_cells()
+	_empty_cells_are_not_drawn()
 
 
 func _sheet() -> SheetModel:
@@ -92,3 +93,81 @@ func _folded_sheet_marks_laminated_cells() -> void:
 	sheet.fold(3)
 	var image := SheetVisual.build_state_image(sheet)
 	expect(image.get_pixel(0, 0).g == 1.0, "green is one for a laminated cell")
+
+
+## The mesh leaves out empty cells and closes the outline with walls, so a round
+## disc shows as a disc with its edge standing, not as a rectangle.
+func _empty_cells_are_not_drawn() -> void:
+	var sheet := SheetModel.create_hand_made(16, 12, CELL, 0.008, 1.0)
+	var grid := SagGrid.new(sheet)
+	var arrays := SheetVisual.build_mesh_arrays(grid)
+	_expect_facing(arrays, "round disc")
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uv2s: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV2]
+	var corner := grid.position[grid.index(0, 0)]
+	var in_corner := 0
+	var walls := 0
+	var inner_walls := 0
+	for i in vertices.size():
+		var near_corner := (
+			Vector2(vertices[i].x, vertices[i].z).distance_to(Vector2(corner.x, corner.z)) < 0.006
+		)
+		if near_corner:
+			in_corner += 1
+		if uv2s[i].x == 1.0:
+			walls += 1
+			var p := vertices[i]
+			var on_border := (
+				absf(absf(p.x) - sheet.width() * 0.5) < 1e-6
+				or absf(absf(p.z) - sheet.length() * 0.5) < 1e-6
+			)
+			if not on_border:
+				inner_walls += 1
+	expect(in_corner == 0, "no part of the mesh lies in an empty corner (%d)" % in_corner)
+	expect(inner_walls > 0, "walls stand along the round outline inside the grid")
+	expect(walls % 6 == 0, "every wall segment is two triangles")
+	var image := SheetVisual.build_state_image(sheet)
+	var empty := sheet.index(0, 3)
+	expect(
+		sheet.present[empty] == 0 and sheet.present[sheet.index(1, 3)] == 1,
+		"setup: an empty cell next to dough"
+	)
+	sheet.moisture.fill(0.6)
+	sheet.moisture[empty] = 1.0
+	image = SheetVisual.build_state_image(sheet)
+	expect(
+		absf(image.get_pixel(3, 0).r - 0.6) <= 1.0 / 255.0,
+		"an empty cell next to dough takes its state, so filtering does not blend in junk"
+	)
+	# Cells smaller than a quad: a strip of dough one cell wide, away from every quad
+	# center, must still be drawn.
+	var fine := SheetModel.create(20, 20, 0.001, THICKNESS, 1.0)
+	for row in fine.length_cells:
+		for column in range(1, fine.width_cells):
+			fine.clear_cell(fine.index(row, column))
+	var fine_arrays := SheetVisual.build_mesh_arrays(SagGrid.new(fine))
+	var fine_vertices: PackedVector3Array = fine_arrays[Mesh.ARRAY_VERTEX]
+	expect(fine_vertices.size() > 0, "dough smaller than a mesh quad is drawn")
+	# A band one cell wide between mesh nodes touches no node corner, and it must
+	# still have its thickness.
+	var band := SheetModel.create(20, 20, 0.001, THICKNESS, 1.0)
+	for row in band.length_cells:
+		for column in band.width_cells:
+			if column != 2:
+				band.clear_cell(band.index(row, column))
+	var band_grid := SagGrid.new(band)
+	var band_vertices: PackedVector3Array = SheetVisual.build_mesh_arrays(band_grid)[
+		Mesh.ARRAY_VERTEX
+	]
+	var band_low := INF
+	var band_high := -INF
+	for p in band_vertices:
+		band_low = minf(band_low, p.y)
+		band_high = maxf(band_high, p.y)
+	expect(
+		band_vertices.size() > 0 and absf(band_high - band_low - THICKNESS) < 1e-6,
+		(
+			"a band of dough between mesh nodes keeps its thickness (%f, want %f)"
+			% [band_high - band_low, THICKNESS]
+		)
+	)

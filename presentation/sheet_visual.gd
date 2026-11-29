@@ -12,16 +12,30 @@ extends RefCounted
 ## UV maps the sheet to the state image. UV2.x is 1 on the edge walls and 0 on the
 ## top and bottom faces. UV2.y is the height fraction on a wall (0 bottom, 1 top).
 
+## Neighbors an empty cell takes its state from, nearest first.
+const _NEIGHBORS: Array[Vector2i] = [
+	Vector2i(-1, 0),
+	Vector2i(1, 0),
+	Vector2i(0, -1),
+	Vector2i(0, 1),
+	Vector2i(-1, -1),
+	Vector2i(-1, 1),
+	Vector2i(1, -1),
+	Vector2i(1, 1),
+]
+
 
 ## One pixel per cell. R is moisture, G is 1 for a laminated cell, B is 1 for a
-## broken cell, and A is the kneading value.
+## broken cell, and A is the kneading value. The mesh does not draw empty cells,
+## but the texture filter blends across the outline, so an empty cell shows the
+## state of a neighbor with dough.
 static func build_state_image(sheet: SheetModel) -> Image:
 	var image := Image.create_empty(
 		sheet.width_cells, sheet.length_cells, false, Image.FORMAT_RGBA8
 	)
 	for row in sheet.length_cells:
 		for column in sheet.width_cells:
-			var i := sheet.index(row, column)
+			var i := _state_cell(sheet, row, column)
 			image.set_pixel(
 				column,
 				row,
@@ -33,6 +47,19 @@ static func build_state_image(sheet: SheetModel) -> Image:
 				)
 			)
 	return image
+
+
+static func _state_cell(sheet: SheetModel, row: int, column: int) -> int:
+	var i := sheet.index(row, column)
+	if sheet.present[i] == 1:
+		return i
+	for step in _NEIGHBORS:
+		var r := row + step.x
+		var c := column + step.y
+		if r >= 0 and r < sheet.length_cells and c >= 0 and c < sheet.width_cells:
+			if sheet.present[sheet.index(r, c)] == 1:
+				return sheet.index(r, c)
+	return i
 
 
 static func build_mesh_arrays(grid: SagGrid) -> Array:
@@ -50,15 +77,20 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	top.resize(count)
 	up.resize(count)
 	uv.resize(count)
+	var filled := _filled_quads(grid)
+	var height := _node_heights(grid, filled)
 	for row in grid.rows:
 		for column in grid.columns:
 			var i := grid.index(row, column)
 			up[i] = _surface_normal(grid, row, column)
-			top[i] = bottom[i] + up[i] * grid.thickness_at(i)
+			top[i] = bottom[i] + up[i] * height[i]
 			uv[i] = grid.uv_at(i)
 
+	var stride := grid.columns + 1
 	for row in grid.rows - 1:
 		for column in grid.columns - 1:
+			if filled[(row + 1) * stride + column + 1] == 0:
+				continue
 			var quad := [
 				grid.index(row, column),
 				grid.index(row, column + 1),
@@ -84,15 +116,25 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 					-facing
 				)
 
-	# Each wall segment: two outline nodes and the two nodes just inside them.
-	var last_row := grid.rows - 1
-	var last_column := grid.columns - 1
-	for column in last_column:
-		_add_wall(out, grid, top, bottom, uv, [0, column], [0, column + 1], [1, 0])
-		_add_wall(out, grid, top, bottom, uv, [last_row, column], [last_row, column + 1], [-1, 0])
-	for row in last_row:
-		_add_wall(out, grid, top, bottom, uv, [row, 0], [row + 1, 0], [0, 1])
-		_add_wall(out, grid, top, bottom, uv, [row, last_column], [row + 1, last_column], [0, -1])
+	# Each wall segment: two outline nodes and the two nodes just inside them. A
+	# wall stands on every side of a drawn quad that has no drawn quad next to it.
+	for row in grid.rows - 1:
+		for column in grid.columns - 1:
+			var at := (row + 1) * stride + column + 1
+			if filled[at] == 0:
+				continue
+			if filled[at - stride] == 0:
+				_add_wall(out, grid, top, bottom, uv, [row, column], [row, column + 1], [1, 0])
+			if filled[at + stride] == 0:
+				_add_wall(
+					out, grid, top, bottom, uv, [row + 1, column], [row + 1, column + 1], [-1, 0]
+				)
+			if filled[at - 1] == 0:
+				_add_wall(out, grid, top, bottom, uv, [row, column], [row + 1, column], [0, 1])
+			if filled[at + 1] == 0:
+				_add_wall(
+					out, grid, top, bottom, uv, [row, column + 1], [row + 1, column + 1], [0, -1]
+				)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -103,16 +145,130 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	return arrays
 
 
-## Thickness at a cell corner: the mean of the cells that touch it.
+## One flag per grid quad: 1 when a cell the quad covers has dough, so dough in
+## cells smaller than a quad is not dropped. Quads over empty cells only are not
+## drawn. A border of zeros one quad wide goes around the flags, so quad (row,
+## column) is at (row + 1) * (grid.columns + 1) + column + 1 and each of its four
+## neighbors can be read without a bounds check.
+static func _filled_quads(grid: SagGrid) -> PackedByteArray:
+	var sheet := grid.sheet
+	var stride := grid.columns + 1
+	var spans := _quad_spans(grid)
+	var filled := PackedByteArray()
+	filled.resize((grid.rows + 1) * stride)
+	for row in grid.rows - 1:
+		for column in grid.columns - 1:
+			filled[(row + 1) * stride + column + 1] = _any_present(
+				sheet, spans[0][row], spans[1][column]
+			)
+	return filled
+
+
+## Thickness of the top face at each grid node. A node takes its corner height;
+## a node of a drawn quad with no dough cell at its corner takes the mean
+## thickness of the dough in the drawn quads around it, so dough between nodes
+## keeps its thickness.
+static func _node_heights(grid: SagGrid, filled: PackedByteArray) -> PackedFloat32Array:
+	var sheet := grid.sheet
+	var stride := grid.columns + 1
+	var spans := _quad_spans(grid)
+	var height := PackedFloat32Array()
+	var total := PackedFloat32Array()
+	var count := PackedInt32Array()
+	height.resize(grid.position.size())
+	total.resize(height.size())
+	count.resize(height.size())
+	for i in height.size():
+		height[i] = grid.thickness_at(i)
+	for row in grid.rows - 1:
+		for column in grid.columns - 1:
+			if filled[(row + 1) * stride + column + 1] == 0:
+				continue
+			var mean := _mean_thickness(sheet, spans[0][row], spans[1][column])
+			for i in [
+				grid.index(row, column),
+				grid.index(row, column + 1),
+				grid.index(row + 1, column),
+				grid.index(row + 1, column + 1),
+			]:
+				total[i] += mean
+				count[i] += 1
+	for i in height.size():
+		if height[i] <= 0.0 and count[i] > 0:
+			height[i] = total[i] / count[i]
+	return height
+
+
+## The cells each quad row covers along the sheet and each quad column covers
+## across it, as [row spans, column spans]. A quad's V range depends only on its
+## row and its U range only on its column.
+static func _quad_spans(grid: SagGrid) -> Array:
+	var sheet := grid.sheet
+	var row_spans: Array[Vector2i] = []
+	for row in grid.rows - 1:
+		row_spans.append(
+			_covered_cells(
+				grid.uv_at(grid.index(row, 0)).y,
+				grid.uv_at(grid.index(row + 1, 0)).y,
+				sheet.length_cells
+			)
+		)
+	var column_spans: Array[Vector2i] = []
+	for column in grid.columns - 1:
+		column_spans.append(
+			_covered_cells(
+				grid.uv_at(grid.index(0, column)).x,
+				grid.uv_at(grid.index(0, column + 1)).x,
+				sheet.width_cells
+			)
+		)
+	return [row_spans, column_spans]
+
+
+## The first and last cell, of `cells`, that the UV range [a, b] covers. A range
+## that only touches a cell edge does not cover the cell past that edge.
+static func _covered_cells(a: float, b: float, cells: int) -> Vector2i:
+	var low := minf(a, b) * cells
+	var high := maxf(a, b) * cells
+	var first := clampi(floori(low + 1e-4), 0, cells - 1)
+	var last := clampi(ceili(high - 1e-4) - 1, 0, cells - 1)
+	return Vector2i(first, maxi(first, last))
+
+
+static func _any_present(sheet: SheetModel, rows: Vector2i, columns: Vector2i) -> int:
+	for row in range(rows.x, rows.y + 1):
+		for column in range(columns.x, columns.y + 1):
+			if sheet.present[sheet.index(row, column)] == 1:
+				return 1
+	return 0
+
+
+## Mean thickness of the cells with dough in the given cell ranges, 0 when none.
+static func _mean_thickness(sheet: SheetModel, rows: Vector2i, columns: Vector2i) -> float:
+	var total := 0.0
+	var count := 0
+	for row in range(rows.x, rows.y + 1):
+		for column in range(columns.x, columns.y + 1):
+			var i := sheet.index(row, column)
+			if sheet.present[i] == 1:
+				total += sheet.thickness[i]
+				count += 1
+	return total / count if count > 0 else 0.0
+
+
+## Thickness at a cell corner: the mean of the cells with dough that touch it, so
+## the outline keeps its full height. 0 when no cell with dough touches it.
 static func corner_height(sheet: SheetModel, row: int, column: int) -> float:
 	var total := 0.0
 	var count := 0
 	for r in [row - 1, row]:
 		for c in [column - 1, column]:
 			if r >= 0 and r < sheet.length_cells and c >= 0 and c < sheet.width_cells:
-				total += sheet.thickness[sheet.index(r, c)]
-				count += 1
-	return total / count
+				var i := sheet.index(r, c)
+				if sheet.present[i] == 1:
+					total += sheet.thickness[i]
+					count += 1
+	return total / count if count > 0 else 0.0
 
 
 ## Upward normal of the bent bottom surface at a node, from its neighbors.

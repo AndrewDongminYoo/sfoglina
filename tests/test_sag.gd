@@ -45,6 +45,10 @@ func run(_tree: SceneTree) -> void:
 	_progressive_feed_does_not_kick()
 	_side_lift_keeps_the_bench_offset()
 	_drying_sheet_hangs_stiffer()
+	_round_disc_lifts_like_a_strip()
+	_hole_under_the_chain_has_no_mass()
+	_empty_cell_moisture_does_not_set_stiffness()
+	_dough_between_nodes_has_mass()
 
 
 func _sheet(thickness: float = THICKNESS) -> SheetModel:
@@ -368,3 +372,142 @@ func _max_stretch(grid: SagGrid) -> float:
 					)
 					longest = maxf(longest, ratio)
 	return longest
+
+
+## The hand-made disc after its first pass: empty corners and round ends. Lifted by
+## a round end or a long side, it rises and lies flat again like a full sheet.
+func _round_disc_lifts_like_a_strip() -> void:
+	# The disc as pressed by hand, before any pass: its grid corner is empty and
+	# 14 mm from the dough, inside the grab reach. A press there still misses.
+	var disc := SagGrid.new(SheetModel.create_hand_made(16, 12, CELL, 0.008, 1.0))
+	for node in [disc.index(0, 0), disc.index(disc.rows - 1, disc.columns - 1)]:
+		var empty := disc.position[node]
+		expect(
+			disc.nearest_edge(Vector2(empty.x, empty.z), SagGrid.GRAB_REACH) == -1,
+			"unrolled disc: a press on an empty corner misses the sheet"
+		)
+	# A full sheet keeps the whole reach: a press on the bench off its corner,
+	# within the reach, still takes it.
+	var full := SagGrid.new(_sheet())
+	var off_corner := full.position[full.index(0, 0)]
+	expect(
+		(
+			full.nearest_edge(
+				Vector2(off_corner.x - 0.008, off_corner.z - 0.008), SagGrid.GRAB_REACH
+			)
+			!= -1
+		),
+		"full sheet: a press beside its corner takes the sheet"
+	)
+	for edge in [SagGrid.Edge.FIRST_ROW, SagGrid.Edge.LAST_COLUMN]:
+		var sheet := SheetModel.create_hand_made(16, 12, CELL, 0.008, 1.0)
+		sheet.roll(RollerModel.GAPS[0])
+		var grid := SagGrid.new(sheet)
+		var label := "round disc edge %d" % edge
+		# The corner of the grid is empty: a press there misses the sheet, while a
+		# press on the tip of the round end takes that end.
+		var corner := grid.position[grid.index(0, 0)]
+		var tip := grid.position[grid.index(0, grid.columns / 2)]
+		expect(
+			grid.nearest_edge(Vector2(corner.x, corner.z), SagGrid.GRAB_REACH) == -1,
+			"%s: a press on an empty corner misses the sheet" % label
+		)
+		expect(
+			grid.nearest_edge(Vector2(tip.x, tip.z), SagGrid.GRAB_REACH) == SagGrid.Edge.FIRST_ROW,
+			"%s: a press on the round end takes it" % label
+		)
+		# Where the outline curves away from the grid border, a press on the visible
+		# edge of the dough still takes the sheet.
+		var row := grid.rows / 5
+		var column := 0
+		while grid.thickness_at(grid.index(row, column)) <= 0.0:
+			column += 1
+		var curve := grid.position[grid.index(row, column)]
+		expect(
+			column > 0 and grid.nearest_edge(Vector2(curve.x, curve.z), SagGrid.GRAB_REACH) != -1,
+			"%s: a press on the curved outline takes the sheet" % label
+		)
+		grid.lift_edge(grid.max_lift(), RAMP_FRAMES + HOLD_FRAMES, STEP, edge)
+		expect(_finite(grid), "%s: every node stays finite" % label)
+		expect(_max_stretch(grid) < 1.02, "%s: lifting stretches under 2%%" % label)
+		grid.release()
+		for frame in RELEASE_FRAMES:
+			grid.step(STEP)
+		expect(_highest(grid) < 0.0005, "%s: released disc lies flat" % label)
+
+
+## Empty cells hold no dough. Where they lie under the chain's middle line, the
+## chain node takes its mass and stiffness from the dough on its grid line, not
+## from the empty cells, which once gave it zero mass and turned the sheet to NaN.
+func _hole_under_the_chain_has_no_mass() -> void:
+	var sheet := _sheet()
+	for row in [10, 11]:
+		for column in range(6, 10):
+			sheet.clear_cell(sheet.index(row, column))
+	var grid := SagGrid.new(sheet)
+	grid.lift_edge(LIFT, RAMP_FRAMES + HOLD_FRAMES, STEP)
+	expect(_finite(grid), "a hole under the middle line keeps every node finite")
+	expect(_max_stretch(grid) < 1.02, "a sheet with a hole lifts like a strip")
+
+
+## An empty cell under a chain node beside dough has a positive corner height, but
+## its moisture is not dough's. The node reads the moisture of its grid line.
+func _empty_cell_moisture_does_not_set_stiffness() -> void:
+	var sheet := _sheet()
+	var grid := SagGrid.new(sheet)
+	var k := grid.chain_count() / 2
+	var cell := grid._cell_at(grid._middle_node(k))
+	sheet.clear_cell(cell)
+	expect(grid.thickness_at(grid._middle_node(k)) > 0.0, "fixture: dough beside the hole")
+	sheet.moisture[cell] = 0.1
+	grid.refresh_from_sheet()
+	var dry_hole := grid._bend_compliance[k]
+	sheet.moisture[cell] = 1.0
+	grid.refresh_from_sheet()
+	expect(
+		is_equal_approx(grid._bend_compliance[k], dry_hole),
+		"an empty cell's moisture does not change the node's stiffness"
+	)
+
+
+## Cells smaller than the node spacing: some cells lie between grid nodes. A strip
+## of dough one cell wide that no node lands on is still dough, so the lines across
+## it and the line beside it have mass.
+func _dough_between_nodes_has_mass() -> void:
+	var sheet := SheetModel.create(20, 20, 0.002, THICKNESS, 1.0)
+	var grid := SagGrid.new(sheet)
+	# Find a cell column that no grid column lands on.
+	var landed := PackedInt32Array()
+	for column in grid.columns:
+		landed.append(grid._cell_at(grid.index(0, column)) % sheet.width_cells)
+	var between := -1
+	for column in sheet.width_cells:
+		if not landed.has(column):
+			between = column
+			break
+	expect(between >= 0, "fixture: a cell column lies between grid nodes")
+	for i in sheet.present.size():
+		if i % sheet.width_cells != between:
+			sheet.clear_cell(i)
+	grid.hold_edge(SagGrid.Edge.FIRST_ROW)
+	var lines := grid._lines_dough()
+	var all_lines := true
+	for dough in lines:
+		if not is_equal_approx(dough.x, 1.0 / sheet.width_cells):
+			all_lines = false
+	expect(all_lines, "each row line counts the dough between its nodes")
+	expect(is_equal_approx(lines[0].y, THICKNESS), "a row line reads that dough's thickness")
+	grid.hold_edge(SagGrid.Edge.FIRST_COLUMN)
+	lines = grid._lines_dough()
+	var with_dough := 0
+	for dough in lines:
+		if dough.x > 0.0:
+			with_dough += 1
+	expect(with_dough > 0, "a column line next to the strip counts its dough")
+
+
+func _finite(grid: SagGrid) -> bool:
+	for point in grid.position:
+		if not point.is_finite():
+			return false
+	return true
