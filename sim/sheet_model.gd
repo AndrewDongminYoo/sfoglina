@@ -47,8 +47,11 @@ var thickness: PackedFloat32Array
 var moisture: PackedFloat32Array
 ## 1 where layers did not bond in a fold, 0 elsewhere.
 var laminated: PackedByteArray
-## 1 where brittle dough broke, 0 elsewhere. A break does not heal.
+## Derived cell mask for rendering and bending. Mutations go through the model.
 var broken: PackedByteArray
+## Exact damage intervals per column in current row coordinates.
+## Never reconstruct these from the mask: repeated rasterization expands cracks.
+var _damage: Array[PackedVector2Array] = []
 
 
 static func create(
@@ -68,6 +71,8 @@ static func create(
 	sheet.laminated.fill(0)
 	sheet.broken.resize(count)
 	sheet.broken.fill(0)
+	for column in columns:
+		sheet._damage.append(PackedVector2Array())
 	return sheet
 
 
@@ -77,14 +82,20 @@ func bend(cells: PackedInt32Array, curvature: float) -> bool:
 	var changed := false
 	for i in cells:
 		if curvature * thickness[i] * 0.5 > BREAK_STRAIN and _breaks(i):
-			broken[i] = 1
+			_record_break(i)
 			changed = true
 	return changed
 
 
-## True when cell `i` is brittle and still whole, so stress now breaks it.
+## True when cell `i` is brittle and has intact material that stress can break.
 func _breaks(i: int) -> bool:
-	return broken[i] == 0 and moisture[i] < BRITTLE_MOISTURE
+	if moisture[i] >= BRITTLE_MOISTURE:
+		return false
+	var row := i / width_cells
+	for span in _damage[i % width_cells]:
+		if span.x <= row and span.y >= row + 1:
+			return false
+	return true
 
 
 func index(row: int, column: int) -> int:
@@ -136,7 +147,7 @@ func roll(gap: float, front: float = INF) -> bool:
 				new_thickness[i] = minf(thickness[i], gap)
 				after += new_thickness[i]
 				if new_thickness[i] < thickness[i] and _breaks(i):
-					broken[i] = 1
+					_record_break(i)
 					cracked = true
 			if after < before:
 				row_lengths[row] = cell_length * before / after
@@ -168,18 +179,16 @@ func fold(at_row: int) -> void:
 	for row in [at_row - 1, at_row]:
 		for column in width_cells:
 			if _breaks(index(row, column)):
-				broken[index(row, column)] = 1
+				_record_break(index(row, column))
 	var base_rows := at_row
 	var flap_rows := length_cells - at_row
 	var rows := maxi(base_rows, flap_rows)
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
-	var new_broken := PackedByteArray()
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
-	new_broken.resize(rows * width_cells)
 	for new_row in rows:
 		var distance := rows - 1 - new_row
 		var base_row := at_row - 1 - distance
@@ -197,18 +206,17 @@ func fold(at_row: int) -> void:
 				)
 				var was_laminated := laminated[a] == 1 or laminated[b] == 1
 				new_laminated[out] = 1 if was_laminated or not bonded else 0
-				new_broken[out] = 1 if broken[a] == 1 or broken[b] == 1 else 0
 			else:
 				var only := index(base_row if distance < base_rows else flap_row, column)
 				new_thickness[out] = thickness[only]
 				new_moisture[out] = moisture[only]
 				new_laminated[out] = laminated[only]
-				new_broken[out] = broken[only]
-	broken = new_broken
+	_fold_damage(at_row, rows)
 	length_cells = rows
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	_refresh_broken()
 
 
 func _is_edge(row: int, column: int) -> bool:
@@ -233,28 +241,14 @@ func _resample_rows(
 	var new_thickness := PackedFloat32Array()
 	var new_moisture := PackedFloat32Array()
 	var new_laminated := PackedByteArray()
-	var new_broken := PackedByteArray()
 	new_thickness.resize(rows * width_cells)
 	new_moisture.resize(rows * width_cells)
 	new_laminated.resize(rows * width_cells)
-	new_broken.resize(rows * width_cells)
 	var source_row := 0
 	var source_end := row_lengths[0]
-	var overlap_row := 0
-	var overlap_end := row_lengths[0]
 	var resampled_volume := 0.0
 	for new_row in rows:
 		var center := (new_row + 0.5) * new_cell_length
-		var start := new_row * new_cell_length
-		var end := (new_row + 1) * new_cell_length
-		while overlap_end <= start and overlap_row < length_cells - 1:
-			overlap_row += 1
-			overlap_end += row_lengths[overlap_row]
-		var last_overlap := overlap_row
-		var last_end := overlap_end
-		while last_end < end and last_overlap < length_cells - 1:
-			last_overlap += 1
-			last_end += row_lengths[last_overlap]
 		while center > source_end and source_row < length_cells - 1:
 			source_row += 1
 			source_end += row_lengths[source_row]
@@ -264,14 +258,66 @@ func _resample_rows(
 			new_thickness[out] = source_thickness[src]
 			new_moisture[out] = moisture[src]
 			new_laminated[out] = laminated[src]
-			# Damage is permanent, including source rows skipped by center sampling.
-			for r in range(overlap_row, last_overlap + 1):
-				new_broken[out] = maxi(new_broken[out], broken[index(r, column)])
 			resampled_volume += source_thickness[src]
+	_stretch_damage(row_lengths, total_length, rows)
 	new_cell_length = source_volume / (resampled_volume * cell_width)
 	length_cells = rows
 	cell_length = new_cell_length
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
-	broken = new_broken
+	_refresh_broken()
+
+
+func _record_break(i: int) -> void:
+	broken[i] = 1
+	var row := i / width_cells
+	_damage[i % width_cells].append(Vector2(row, row + 1))
+
+
+func _stretch_damage(row_lengths: PackedFloat32Array, total_length: float, rows: int) -> void:
+	var ends := PackedFloat64Array([0.0])
+	for size in row_lengths:
+		ends.append(ends[-1] + size)
+	for column in width_cells:
+		for i in _damage[column].size():
+			var span := _damage[column][i]
+			for endpoint in 2:
+				var row := clampi(floori(span[endpoint]), 0, length_cells - 1)
+				var fraction := clampf(span[endpoint] - row, 0.0, 1.0)
+				span[endpoint] = (ends[row] + fraction * row_lengths[row]) * rows / total_length
+			_damage[column][i] = span
+
+
+func _fold_damage(at_row: int, rows: int) -> void:
+	for column in width_cells:
+		for i in _damage[column].size():
+			var span := _damage[column][i]
+			var a := rows - absf(span.x - at_row)
+			var b := rows - absf(span.y - at_row)
+			var end := float(rows) if span.x <= at_row and span.y >= at_row else maxf(a, b)
+			_damage[column][i] = Vector2(minf(a, b), end)
+
+
+## Merge exact intervals, then rasterize once for readers. The mask is never
+## input to another geometric transform, so edge rounding cannot accumulate.
+func _refresh_broken() -> void:
+	broken.resize(width_cells * length_cells)
+	broken.fill(0)
+	for column in width_cells:
+		var spans: Array[Vector2] = []
+		for span in _damage[column]:
+			spans.append(span)
+		spans.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+		var merged := PackedVector2Array()
+		for span in spans:
+			if not merged.is_empty() and span.x <= merged[-1].y:
+				merged[-1] = Vector2(merged[-1].x, maxf(merged[-1].y, span.y))
+			else:
+				merged.append(span)
+		_damage[column] = merged
+		for span in merged:
+			var first := clampi(floori(span.x), 0, length_cells)
+			var end := clampi(ceili(span.y), 0, length_cells)
+			for row in range(first, end):
+				broken[index(row, column)] = 1

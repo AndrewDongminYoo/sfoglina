@@ -134,3 +134,10 @@ A released, parked sheet settles over subsequent frames instead of blocking the 
 The crank input is read on the knob's rotation plane, and the display direction follows the camera side.
 This keeps the visible knob following a clockwise pointer in both scenes and avoids grabbing the adjacent sheet edge as a crank gesture.
 Broken cells transfer to every overlapping resampled row so a narrow crack cannot disappear between sample centers.
+
+## Correction (2026-11-29, damage transport)
+
+Repeated overlap-OR resampling expanded a narrow crack into intact material during progressive rolling.
+The model now retains continuous damage intervals per column in row coordinates, transforms their endpoints through rolling and folding, and derives the cell mask for rendering and sag.
+Rasterized flags never become the source of the next damage transform.
+The regression checks progressive feed sizes, volume correction, uneven folds, and newly registered damage after rolling.

@@ -30,6 +30,10 @@ func run(_tree: SceneTree) -> void:
 	_bend_breaks_only_brittle_dough_bent_hard()
 	_broken_cells_survive_roll_and_fold()
 	_resample_keeps_a_narrow_break()
+	_partial_roll_does_not_spread_damage()
+	_partial_damage_can_break_further()
+	_damage_with_volume_correction()
+	_fold_maps_existing_damage()
 	_roll_sets_gap_thickness_and_length()
 	_roll_wider_than_sheet_changes_nothing()
 	_dry_only_lowers_moisture()
@@ -324,3 +328,102 @@ func _resample_keeps_a_narrow_break() -> void:
 	expect(sheet.broken.count(1) == 1, "fixture starts with one broken middle row")
 	sheet.roll(0.0026)
 	expect(sheet.broken.count(1) > 0, "resampling cannot erase a narrow broken row")
+
+
+func _cracked_middle() -> SheetModel:
+	var sheet := SheetModel.create(2, 24, 0.005, 0.003, 1.0)
+	var crack := sheet.index(10, 0)
+	sheet.moisture[crack] = 0.5
+	sheet.bend(PackedInt32Array([crack]), 100.0)
+	# Isolate transport of existing damage from additional brittle fractures.
+	sheet.moisture.fill(1.0)
+	return sheet
+
+
+func _partial_roll_does_not_spread_damage() -> void:
+	var full := _cracked_middle()
+	full.roll(0.0026)
+	for step_size in [0.001, 0.003]:
+		var partial := _cracked_middle()
+		var front := 0.0
+		while front < partial.length():
+			front += step_size
+			partial.roll(0.0026, front)
+		var full_extent := full.broken.count(1) * full.cell_length
+		var partial_extent := partial.broken.count(1) * partial.cell_length
+		print(
+			(
+				"damage extent: full=%.4f partial=%.4f feed=%.4f"
+				% [full_extent, partial_extent, step_size]
+			)
+		)
+		expect(
+			absf(partial_extent - full_extent) <= 2.0 * partial.cell_length,
+			"progressive rolling preserves damage extent within raster cell precision"
+		)
+
+
+func _partial_damage_can_break_further() -> void:
+	var sheet := SheetModel.create(1, 4, 0.005, 0.003, 1.0)
+	sheet.moisture[1] = 0.5
+	sheet.bend(PackedInt32Array([1]), 100.0)
+	sheet.roll(0.0026)
+	expect(sheet.broken[1] == 1, "first pass leaves partial damage in row 1")
+	sheet.roll(0.0013)
+	expect(sheet.broken[1] == 1, "a later pass also breaks the intact part of a brittle cell")
+
+
+func _damage_with_volume_correction() -> void:
+	var sheet := SheetModel.create(1, 10, 0.005, 0.0026, 1.0)
+	sheet.thickness[0] *= 1.4
+	sheet.thickness[1] *= 1.4
+	sheet.moisture[7] = 0.5
+	sheet.bend(PackedInt32Array([7]), 100.0)
+	sheet.moisture.fill(1.0)
+	sheet.roll(0.0026, 0.0025)
+	sheet.roll(0.0026, 0.0075)
+	expect(
+		sheet.broken[7] == 1 and sheet.broken[8] == 1, "damage follows corrected row coordinates"
+	)
+	expect(sheet.broken.count(1) == 2, "volume correction does not expand damage into row 9")
+	var mask := sheet.broken.duplicate()
+	sheet.roll(0.0026)
+	expect(sheet.broken == mask, "a repeated completed pass preserves the damage mask")
+
+
+func _fold_maps_existing_damage() -> void:
+	for crease in [3, 5, 7]:
+		var sheet := SheetModel.create(2, 10, 0.005, 0.003, 1.0)
+		# One interval crosses the crease; a separate one lies at the far edge.
+		for row in [0, crease - 1, crease]:
+			var cell := sheet.index(row, 0)
+			sheet.moisture[cell] = 0.5
+			sheet.bend(PackedInt32Array([cell]), 100.0)
+		sheet.moisture.fill(1.0)
+		sheet.fold(crease)
+		expect(
+			sheet.broken[sheet.index(sheet.length_cells - 1, 0)] == 1,
+			"crease damage survives folding"
+		)
+		var intact_column := true
+		for row in sheet.length_cells:
+			intact_column = intact_column and sheet.broken[sheet.index(row, 1)] == 0
+		expect(intact_column, "folding does not damage the neighboring column")
+		var front := 0.0
+		while front < sheet.length():
+			front += 0.001
+			sheet.roll(0.0026, front)
+		expect(
+			sheet.broken.count(1) < sheet.length_cells,
+			"folded damage does not fill a rolled column"
+		)
+		# New damage after a transform must survive the next transform too.
+		var new_cell := sheet.index(0, 1)
+		sheet.moisture[new_cell] = 0.5
+		expect(
+			sheet.bend(PackedInt32Array([new_cell]), 100.0),
+			"new damage can be registered after rolling"
+		)
+		sheet.moisture.fill(1.0)
+		sheet.roll(0.0022)
+		expect(sheet.broken[sheet.index(0, 1)] == 1, "new damage survives a later pass")
