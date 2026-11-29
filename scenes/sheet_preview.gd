@@ -12,6 +12,9 @@ extends Node3D
 ## - "Feed again" moves the sheet from the bench back into the top of the machine,
 ##   the end that came out first going in first. "Fold" folds it in half on the
 ##   bench and turns it so the folded edge goes in first.
+## - "Letter fold" folds both ends to the middle, in three layers, to square the
+##   round ends. "Turn 90°" turns a sheet that is out on the bench, so its length
+##   becomes its width; a sheet longer than the rollers does not turn.
 ##
 ## Capture mode renders one frame to a PNG and quits. User arguments:
 ##   --capture=<path>    write the PNG and quit
@@ -24,8 +27,14 @@ extends Node3D
 ##   --knead-passes=<n>  finish the first pass, then fold, feed again, and pass n times
 ##   --lift=<meters>     take the sheet out onto the bench, hold its front edge at
 ##                       this height and let it settle
+##   --shape=<steps>     shape the sheet step by step, after --feed-again and
+##                       before --lift. Steps are comma-separated: out (lay it
+##                       flat on the bench in front of the machine), pass (feed
+##                       it again if it is out, then finish a pass), fold,
+##                       letter (letter fold), turn (turn 90 degrees)
 ##   --closeup           move the camera to the hanging sheet
 ##   --side              look at the machine from the crank side
+##   --top               look down on the bench in front of the machine
 
 const COLUMNS := 16
 const ROWS := 12
@@ -37,8 +46,6 @@ const DRY_STEP_SECONDS := 120
 const SETTLE_FRAMES := 90
 const LIFT_SETTLE_STEPS := 360
 const GRID_STEP := 1.0 / 60.0
-## A press farther than this from every outline node misses the sheet.
-const GRAB_REACH := 0.015
 const LIFT_PER_PIXEL := 0.0003
 ## The bench: its top is y = 0 and its right edge is BENCH_EDGE_X.
 const BENCH_SIZE := Vector3(0.5, 0.02, 1.4)
@@ -71,6 +78,8 @@ var _moisture_slider := HSlider.new()
 var _moisture_label := Label.new()
 var _roller_label := Label.new()
 var _feed_again_button := Button.new()
+var _letter_fold_button := Button.new()
+var _turn_button := Button.new()
 var _holding := false
 var _cranking := false
 var _grab_mouse_y := 0.0
@@ -111,6 +120,9 @@ func _ready() -> void:
 		_feed_again()
 		for frame in int(options["feed-again"]):
 			_frame()
+	if options.has("shape"):
+		for step in String(options["shape"]).split(",", false):
+			_shape_step(step)
 	if options.has("lift"):
 		if _roller.loaded and not _roller.in_pass():
 			_roller.take_out()
@@ -127,6 +139,9 @@ func _ready() -> void:
 	if options.has("side"):
 		_camera.position = Vector3(0.7, 0.12, NIP_Z + 0.02)
 		_camera.look_at(Vector3(MACHINE_X, 0.07, NIP_Z))
+	if options.has("top"):
+		_camera.position = Vector3(MACHINE_X, 0.4, NIP_Z + 0.24)
+		_camera.look_at(Vector3(MACHINE_X, 0.0, NIP_Z + 0.16))
 	if options.has("capture"):
 		_capture(String(options["capture"]))
 
@@ -209,6 +224,12 @@ func _build_panel() -> void:
 	_feed_again_button.text = "Feed again"
 	_feed_again_button.pressed.connect(_feed_again)
 	box.add_child(_feed_again_button)
+	_letter_fold_button.text = "Letter fold"
+	_letter_fold_button.pressed.connect(_letter_fold)
+	box.add_child(_letter_fold_button)
+	_turn_button.text = "Turn 90°"
+	_turn_button.pressed.connect(_turn)
+	box.add_child(_turn_button)
 	var entries := [
 		["Fold", _fold],
 		["Dry %ds" % DRY_STEP_SECONDS, dry_step],
@@ -269,7 +290,8 @@ func _dry(seconds: float) -> void:
 
 ## Fold the sheet in half on the bench. The fold leaves the crease in the last row;
 ## the folded edge goes into the machine first, so the sheet is turned around.
-func _fold() -> void:
+## Returns false when the sheet does not fold.
+func _fold() -> bool:
 	if (
 		_roller.in_pass()
 		or _cranking
@@ -277,7 +299,7 @@ func _fold() -> void:
 		or _feed_frames_left > 0
 		or _sheet_mesh.sheet.length_cells < 2
 	):
-		return
+		return false
 	_roller.take_out()
 	_sheet_mesh.sheet.fold(_sheet_mesh.sheet.length_cells / 2)
 	_sheet_mesh.sheet.reverse_rows()
@@ -285,6 +307,74 @@ func _fold() -> void:
 	_holding = false
 	_lay_flat(_sheet_mesh)
 	_place_sheet()
+	return true
+
+
+## Fold both ends of the sheet to the middle on the bench, in three layers. Both
+## new ends are creases, so either end goes into the machine first.
+## Returns false when the sheet does not fold.
+func _letter_fold() -> bool:
+	if (
+		_roller.in_pass()
+		or _cranking
+		or _dialing
+		or _feed_frames_left > 0
+		or _sheet_mesh.sheet.length_cells < 3
+	):
+		return false
+	_roller.take_out()
+	_sheet_mesh.sheet.letter_fold()
+	_holding = false
+	_lay_flat(_sheet_mesh)
+	_place_sheet()
+	return true
+
+
+## Turn the sheet 90 degrees on the bench. Only a sheet out of the machine turns,
+## and only when its new width fits between the rollers.
+## Returns false when the sheet does not turn.
+func _turn() -> bool:
+	if _roller.loaded or _roller.in_pass() or _cranking or _dialing or _feed_frames_left > 0:
+		return false
+	if not _sheet_mesh.sheet.turn():
+		return false
+	_holding = false
+	_lay_flat(_sheet_mesh)
+	_place_sheet()
+	return true
+
+
+## One step of the --shape capture option.
+func _shape_step(step: String) -> void:
+	match step:
+		"out":
+			if _roller.in_pass():
+				printerr("FAIL: the sheet did not come out (a pass is not finished)")
+			else:
+				# A sheet still on its way back into the machine stays out.
+				_feed_frames_left = 0
+				_roller.take_out()
+				_lay_flat(_sheet_mesh)
+		"pass":
+			if not _roller.loaded:
+				_feed_again()
+				while _feed_frames_left > 0:
+					_frame()
+			_finish_pass_now()
+		"fold":
+			if not _fold():
+				printerr("FAIL: the sheet did not fold (in a pass or too short)")
+		"letter":
+			if not _letter_fold():
+				printerr("FAIL: the sheet did not letter-fold (in a pass or too short)")
+		"turn":
+			if not _turn():
+				printerr("FAIL: the sheet did not turn (in the machine or too long)")
+		_:
+			printerr("FAIL: unknown shape step %s" % step)
+	# Let a sheet that just came out or was laid down settle flat.
+	for frame in SETTLE_FRAMES:
+		_frame()
 
 
 ## Carry the sheet from the bench back into the top of the machine. The sheet goes
@@ -342,6 +432,8 @@ func _finish_pass_now() -> void:
 		_roller.crank(RollerModel.MAX_CRANK_SPEED * GRID_STEP)
 		_frame()
 		frames += 1
+	if _roller.passes == passes:
+		printerr("FAIL: the pass did not finish in %d frames" % frames)
 	_place_sheet()
 
 
@@ -383,6 +475,17 @@ func _place_sheet() -> void:
 	_rig.set_dial_angle(_roller.dial * RollerModel.DIAL_STEP_ANGLE)
 	_feed_again_button.disabled = (
 		_roller.loaded or _roller.in_pass() or _holding or _feed_frames_left > 0
+	)
+	var sheet := _sheet_mesh.sheet
+	_letter_fold_button.disabled = (
+		_roller.in_pass() or _holding or _feed_frames_left > 0 or sheet.length_cells < 3
+	)
+	_turn_button.disabled = (
+		_roller.loaded
+		or _roller.in_pass()
+		or _holding
+		or _feed_frames_left > 0
+		or sheet.length() > RollerModel.ROLLER_WIDTH * (1.0 + 1e-6)
 	)
 	_update_roller_label()
 
@@ -456,7 +559,7 @@ func _grab(screen_position: Vector2) -> void:
 	if absf(direction.y) < 1e-6:
 		return
 	var hit := _sheet_mesh.to_local(origin + direction * (-origin.y / direction.y))
-	var edge := _sheet_mesh.grid.nearest_edge(Vector2(hit.x, hit.z), GRAB_REACH)
+	var edge := _sheet_mesh.grid.nearest_edge(Vector2(hit.x, hit.z), SagGrid.GRAB_REACH)
 	if edge < 0:
 		return
 	_sheet_mesh.grid.hold_edge(edge)
@@ -492,7 +595,7 @@ func _update_roller_label() -> void:
 	if _roller.in_pass():
 		_roller_label.text += "\nIn the rollers: turn the crank to finish the pass"
 	elif not _roller.loaded:
-		_roller_label.text += "\nOut on the bench: lift or fold it, or feed it again"
+		_roller_label.text += "\nOut on the bench: lift, fold, or turn it, or feed it again"
 	elif not _roller.can_feed():
 		_roller_label.text += "\nNothing to roll at this setting: turn the dial thinner"
 	if _roller.can_feed():
