@@ -60,6 +60,12 @@ func _build_panel() -> void:
 	_fold_button.text = "반으로 접기"
 	_fold_button.pressed.connect(_fold)
 	row.add_child(_fold_button)
+	_letter_fold_button.text = "세 겹 접기"
+	_letter_fold_button.pressed.connect(_letter_fold)
+	row.add_child(_letter_fold_button)
+	_turn_button.text = "90° 돌리기"
+	_turn_button.pressed.connect(_turn)
+	row.add_child(_turn_button)
 	_feed_again_button.text = "다시 넣기"
 	_feed_again_button.pressed.connect(_feed_again)
 	row.add_child(_feed_again_button)

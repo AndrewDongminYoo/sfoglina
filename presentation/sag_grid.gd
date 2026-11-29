@@ -18,6 +18,8 @@ extends RefCounted
 enum Edge { FIRST_ROW, LAST_ROW, FIRST_COLUMN, LAST_COLUMN }
 
 const NODE_SPACING := 0.005
+## A press farther than this from every outline node misses the sheet.
+const GRAB_REACH := 0.015
 const GRAVITY := -9.8
 ## Each step() runs this many substeps. Short substeps hold a long chain at its
 ## length far better than more iterations on one long step.
@@ -55,6 +57,9 @@ const BROKEN_STIFFNESS := 1.0
 ## Below the roller gap the rollers still guide the sheet straight down for this
 ## far; past it the sheet hangs free.
 const EXIT_GUIDE := 0.012
+## Least share of dough a grid line counts as, so a line with no dough under it
+## still has a small mass and stiffness and never divides by zero.
+const MIN_DOUGH_SHARE := 0.05
 
 var sheet: SheetModel
 ## Grid node count across (X) and along (Z) the sheet.
@@ -146,15 +151,70 @@ func rebuild() -> void:
 
 
 ## Read thickness and moisture from the model. Call after dry.
+## Empty cells are not dough: a grid line that is partly empty is lighter and bends
+## more easily by the share it lacks. Where the middle line has no dough, the node
+## reads the dough on the rest of its grid line.
 func refresh_from_sheet() -> void:
 	var count := chain_count()
 	_inverse_mass.resize(count)
 	_bend_compliance.resize(count)
+	var lines := _lines_dough()
 	for k in count:
 		var i := _middle_node(k)
 		var spacing := _node_spacing(k)
-		_inverse_mass[k] = (REFERENCE_THICKNESS * REFERENCE_SPACING) / (thickness_at(i) * spacing)
-		_bend_compliance[k] = 1.0 / _bend_stiffness(i, spacing)
+		var dough := lines[k]
+		var share := maxf(dough.x, MIN_DOUGH_SHARE)
+		var thickness := thickness_at(i)
+		var moisture := _moisture_at(i)
+		if sheet.present[_cell_at(i)] != 1:
+			moisture = dough.z
+		if thickness <= 0.0:
+			thickness = maxf(dough.y, REFERENCE_THICKNESS * MIN_DOUGH_SHARE)
+			moisture = dough.z
+		_inverse_mass[k] = (
+			(REFERENCE_THICKNESS * REFERENCE_SPACING) / (thickness * spacing * share)
+		)
+		_bend_compliance[k] = 1.0 / (_bend_stiffness(i, spacing, thickness, moisture) * share)
+
+
+## Dough on the grid line of each chain node: x is the share of its cells with
+## dough, y their mean thickness, z their mean moisture. A line owns every cell
+## along it and, across it, the band of cells half a node spacing to each side, so
+## dough between nodes counts when cells are smaller than the node spacing.
+func _lines_dough() -> PackedVector3Array:
+	var across_rows := _across_rows()
+	var cells_along := sheet.width_cells if across_rows else sheet.length_cells
+	var cells_across := sheet.length_cells if across_rows else sheet.width_cells
+	var result := PackedVector3Array()
+	for k in chain_count():
+		var band := _line_band(_line_of(k), chain_count(), cells_across)
+		var cells := 0
+		var filled := 0
+		var thickness := 0.0
+		var moisture := 0.0
+		for a in range(band.x, band.y + 1):
+			for b in cells_along:
+				cells += 1
+				var cell := sheet.index(a, b) if across_rows else sheet.index(b, a)
+				if sheet.present[cell] == 1:
+					filled += 1
+					thickness += sheet.thickness[cell]
+					moisture += sheet.moisture[cell]
+		if filled == 0:
+			result.append(Vector3.ZERO)
+		else:
+			result.append(Vector3(float(filled) / cells, thickness / filled, moisture / filled))
+	return result
+
+
+## First and last cell index across grid line `line` of `lines`, on an axis of
+## `cells` cells: the cells that overlap half a node spacing to each side of it.
+static func _line_band(line: int, lines: int, cells: int) -> Vector2i:
+	var low := clampf((line - 0.5) / (lines - 1), 0.0, 1.0) * cells
+	var high := clampf((line + 0.5) / (lines - 1), 0.0, 1.0) * cells
+	var first := clampi(floori(low), 0, cells - 1)
+	var last := clampi(ceili(high) - 1, first, cells - 1)
+	return Vector2i(first, last)
 
 
 func index(row: int, column: int) -> int:
@@ -187,11 +247,11 @@ func _cell_at(i: int) -> int:
 
 
 ## A broken line has nothing left to resist bending, so the sheet folds there.
-func _bend_stiffness(i: int, spacing: float) -> float:
+func _bend_stiffness(i: int, spacing: float, thickness: float, moisture: float) -> float:
 	if sheet.broken[_cell_at(i)] == 1:
 		return BROKEN_STIFFNESS
-	var ratio := thickness_at(i) / spacing
-	return BEND_MODULUS * ratio * ratio * ratio * exp(DRY_STIFFENING * (1.0 - _moisture_at(i)))
+	var ratio := thickness / spacing
+	return BEND_MODULUS * ratio * ratio * ratio * exp(DRY_STIFFENING * (1.0 - moisture))
 
 
 ## Rest spacing around chain node k: the mean of its two segments.
@@ -256,8 +316,18 @@ func max_lift() -> float:
 	return minf(span * LIFT_CAP_FRACTION, MAX_HAND_LIFT)
 
 
-## The edge nearest `point` (X, Z on the bench) within `reach`, or -1.
+## The edge nearest `point` (X, Z on the bench) within `reach`, or -1. A press
+## nearest an empty node is beside a round end, inside the grid but off the dough,
+## so it must lie next to the outline (one diagonal node step) to take the sheet.
+## Otherwise the empty corner of a hand-made disc is within reach of its curve.
 func nearest_edge(point: Vector2, reach: float) -> int:
+	var nearest := 0
+	for i in position.size():
+		var distance := Vector2(position[i].x, position[i].z).distance_to(point)
+		if distance < Vector2(position[nearest].x, position[nearest].z).distance_to(point):
+			nearest = i
+	if thickness_at(nearest) <= 0.0:
+		reach = minf(reach, NODE_SPACING * sqrt(2.0))
 	var best := -1
 	var best_distance := reach
 	for edge in [Edge.FIRST_ROW, Edge.LAST_ROW, Edge.FIRST_COLUMN, Edge.LAST_COLUMN]:
@@ -593,19 +663,21 @@ func _chain_index(row: int, column: int) -> int:
 	return line
 
 
+## The visible outline seen from `edge`: on each line across that edge, the first
+## node with dough next to it. A line with no dough adds nothing, so an empty corner
+## or the curve of a round end is not taken for the edge.
 func _outline(edge: Edge) -> PackedInt32Array:
 	var line := PackedInt32Array()
-	match edge:
-		Edge.FIRST_ROW:
-			for c in columns:
-				line.append(index(0, c))
-		Edge.LAST_ROW:
-			for c in columns:
-				line.append(index(rows - 1, c))
-		Edge.FIRST_COLUMN:
-			for r in rows:
-				line.append(index(r, 0))
-		Edge.LAST_COLUMN:
-			for r in rows:
-				line.append(index(r, columns - 1))
+	var across_rows := edge == Edge.FIRST_ROW or edge == Edge.LAST_ROW
+	var lines := columns if across_rows else rows
+	var depth := rows if across_rows else columns
+	for a in lines:
+		for d in depth:
+			var inward := d
+			if edge == Edge.LAST_ROW or edge == Edge.LAST_COLUMN:
+				inward = depth - 1 - d
+			var i := index(inward, a) if across_rows else index(a, inward)
+			if thickness_at(i) > 0.0:
+				line.append(i)
+				break
 	return line

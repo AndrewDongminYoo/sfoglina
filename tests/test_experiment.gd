@@ -27,7 +27,8 @@ func run(tree: SceneTree) -> void:
 	expect(fresh.moisture == before, "comparison clock starts frozen")
 	scene._clock_button.toggled.emit(true)
 	scene._physics_process(1.0)
-	expect(fresh.moisture[0] < before[0], "clock toggle advances real dough state")
+	var middle := fresh.index(fresh.length_cells / 2, fresh.width_cells / 2)
+	expect(fresh.moisture[middle] < before[middle], "clock toggle advances real dough state")
 	scene._reset()
 	# Exercise the same signal and gesture path as the rendered controls.
 	scene._selection_buttons[1].pressed.emit()
@@ -70,6 +71,18 @@ func run(tree: SceneTree) -> void:
 	expect(scene._selected == 1, "cannot switch a partly fed sheet")
 	scene._fold()
 	expect(scene._samples[1].sheet.length_cells >= Preview.ROWS, "cannot fold a partly fed sheet")
+	scene._letter_fold_button.pressed.emit()
+	expect(
+		scene._samples[1].sheet.length_cells >= Preview.ROWS,
+		"cannot letter fold a partly fed sheet"
+	)
+	var fed_width: int = scene._samples[1].sheet.width_cells
+	scene._turn_button.pressed.emit()
+	expect(scene._samples[1].sheet.width_cells == fed_width, "cannot turn a partly fed sheet")
+	expect(
+		scene._letter_fold_button.disabled and scene._turn_button.disabled,
+		"shaping controls are disabled during a pass"
+	)
 	for i in 2:
 		scene._reset()
 		scene._select_sample(i)
@@ -116,6 +129,7 @@ func run(tree: SceneTree) -> void:
 	for i in 10:
 		scene._fold()
 	expect(scene._sheet_mesh.sheet.length_cells == 1, "fold safely stops at one row")
+	_shaping_controls(scene)
 	scene._reset()
 	expect(scene._selected == 0 and not scene._clock_running, "reset restores selection and clock")
 	expect(scene._samples[0].sheet.length_cells == Preview.ROWS, "reset restores original geometry")
@@ -283,3 +297,57 @@ func _knob_orbit_point(scene: Preview, turned: float) -> Vector2:
 	var point := scene._camera.unproject_position(scene._rig._crank_knob.global_position)
 	scene._rig.set_crank_angle(saved, scene._camera)
 	return point
+
+
+## The letter fold and the turn follow the fold's guards. A sheet in the machine
+## does not turn; a sheet out on the bench turns, and its length becomes its width.
+func _shaping_controls(scene: Experiment) -> void:
+	scene._reset()
+	var sheet: SheetModel = scene._sheet_mesh.sheet
+	expect(scene._turn_button.disabled, "the turn control waits while the sheet is in the machine")
+	scene._turn()
+	expect(sheet.width_cells == Preview.COLUMNS, "a sheet in the machine does not turn")
+	scene._crank_now(30.0)
+	expect(not scene._roller.loaded, "setup: the first pass leaves the sheet out")
+	var rows := sheet.length_cells
+	expect(not scene._letter_fold_button.disabled, "the letter fold control is ready on the bench")
+	scene._letter_fold_button.pressed.emit()
+	expect(
+		sheet.length_cells == rows - 2 * (rows / 3),
+		"letter fold control folds the sheet in three (%d of %d rows)" % [sheet.length_cells, rows]
+	)
+	expect(not scene._roller.loaded, "a letter-folded sheet lies on the bench")
+	_feed_again(scene)
+	scene._crank_now(60.0)
+	expect(scene._roller.passes == 2, "a letter-folded sheet finishes a pass")
+	var length := sheet.length_cells
+	expect(not scene._turn_button.disabled, "the turn control is ready on the bench")
+	scene._turn_button.pressed.emit()
+	expect(
+		sheet.width_cells == length and sheet.length_cells == Preview.COLUMNS,
+		"turn control turns the sheet 90 degrees"
+	)
+	expect(scene._roller.fits(), "a turned sheet fits between the rollers")
+	_feed_again(scene)
+	# A kneaded sheet came out at the gap and springs back no more than the
+	# margin, so the next pass is one setting thinner.
+	scene._roller.turn_dial(1)
+	scene._crank_now(60.0)
+	expect(scene._roller.passes == 3, "a turned sheet finishes a pass")
+	scene._reset()
+	for i in 6:
+		scene._letter_fold()
+	var stopped: SheetModel = scene._sheet_mesh.sheet
+	var rows_left := stopped.length_cells
+	var thickest := stopped.thickest()
+	scene._letter_fold_button.pressed.emit()
+	expect(
+		(
+			rows_left == 2
+			and stopped.length_cells == 2
+			and is_equal_approx(stopped.thickest(), thickest)
+		),
+		"letter fold stops at two rows (%d rows, then %d)" % [rows_left, stopped.length_cells]
+	)
+	expect(scene._letter_fold_button.disabled, "letter fold control waits under three rows")
+	scene._reset()
