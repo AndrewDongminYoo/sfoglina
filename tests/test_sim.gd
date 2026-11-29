@@ -21,6 +21,15 @@ func run(_tree: SceneTree) -> void:
 	_repeated_roll_is_a_no_op()
 	_progressive_roll_matches_full_pass()
 	_partial_roll_leaves_the_rest()
+	expect(
+		SheetModel.BRITTLE_MOISTURE < SheetModel.BOND_MOISTURE,
+		"dough breaks only after folds have stopped bonding"
+	)
+	_fold_breaks_only_brittle_dough()
+	_roll_breaks_only_brittle_dough()
+	_bend_breaks_only_brittle_dough_bent_hard()
+	_broken_cells_survive_roll_and_fold()
+	_resample_keeps_a_narrow_break()
 	_roll_sets_gap_thickness_and_length()
 	_roll_wider_than_sheet_changes_nothing()
 	_dry_only_lowers_moisture()
@@ -116,6 +125,60 @@ func _progressive_roll_matches_full_pass() -> void:
 		"short feeds end within one cell of one pass (%.4f vs %.4f)" % [fed.length(), full.length()]
 	)
 	expect(_thickest(fed) <= 0.0035 * (1.0 + 1e-6), "short feeds leave no cell above the gap")
+
+
+func _brittle(rows: int = 10) -> SheetModel:
+	return SheetModel.create(8, rows, CELL, START_THICKNESS, SheetModel.BRITTLE_MOISTURE - 0.05)
+
+
+## Moisture just above the brittle stage: folds do not bond, but nothing breaks.
+func _stiff_but_whole(rows: int = 10) -> SheetModel:
+	return SheetModel.create(8, rows, CELL, START_THICKNESS, SheetModel.BRITTLE_MOISTURE + 0.05)
+
+
+func _fold_breaks_only_brittle_dough() -> void:
+	var whole := _stiff_but_whole()
+	whole.fold(5)
+	expect(whole.broken.count(1) == 0, "a fold above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	brittle.fold(5)
+	var crease := brittle.length_cells - 1
+	expect(brittle.broken[brittle.index(crease, 3)] == 1, "a brittle fold breaks along the crease")
+	expect(brittle.broken[brittle.index(0, 3)] == 0, "a brittle fold leaves the far rows whole")
+
+
+func _roll_breaks_only_brittle_dough() -> void:
+	var whole := _stiff_but_whole()
+	whole.roll(0.002)
+	expect(whole.broken.count(1) == 0, "rolling above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	brittle.roll(0.002, 0.02)
+	expect(brittle.broken[brittle.index(0, 3)] == 1, "brittle dough crumbles where it went through")
+	var last := brittle.index(brittle.length_cells - 1, 3)
+	expect(brittle.broken[last] == 0, "brittle dough not yet fed is still whole")
+
+
+func _bend_breaks_only_brittle_dough_bent_hard() -> void:
+	var cells := PackedInt32Array([0, 1, 2])
+	# The curvature at which 3 mm dough reaches the breaking strain.
+	var limit := 2.0 * SheetModel.BREAK_STRAIN / START_THICKNESS
+	var hard := limit * 2.0
+	var whole := _stiff_but_whole()
+	expect(not whole.bend(cells, hard), "a hard bend above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	expect(not brittle.bend(cells, limit * 0.5), "a gentle bend breaks nothing")
+	expect(brittle.bend(cells, hard), "a hard bend breaks brittle dough")
+	expect(brittle.broken[1] == 1 and brittle.broken[5] == 0, "only the bent cells break")
+
+
+func _broken_cells_survive_roll_and_fold() -> void:
+	var sheet := _brittle()
+	sheet.fold(5)
+	var before := sheet.broken.count(1)
+	sheet.moisture.fill(1.0)
+	sheet.roll(0.002)
+	expect(sheet.broken.count(1) >= before, "rolling does not heal a break")
+	expect(sheet.broken.size() == sheet.thickness.size(), "the break grid follows the sheet grid")
 
 
 func _partial_roll_leaves_the_rest() -> void:
@@ -251,3 +314,13 @@ func _laminated_survives_rolling() -> void:
 	sheet.fold(5)
 	sheet.roll(START_THICKNESS)
 	expect(sheet.laminated.count(1) == sheet.laminated.size(), "rolling does not heal lamination")
+
+
+func _resample_keeps_a_narrow_break() -> void:
+	var sheet := SheetModel.create(1, 3, 0.005, 0.004472, 1.0)
+	sheet.thickness[1] = 0.0026
+	sheet.moisture[1] = 0.5
+	sheet.bend(PackedInt32Array([1]), 100.0)
+	expect(sheet.broken.count(1) == 1, "fixture starts with one broken middle row")
+	sheet.roll(0.0026)
+	expect(sheet.broken.count(1) > 0, "resampling cannot erase a narrow broken row")
