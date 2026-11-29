@@ -96,3 +96,48 @@ The laminated seam stays in the shader, but it is not a signal that experiment 1
 - The crank only turns forward, at most two turns a second. The dial does not move while a sheet is in the rollers. The dial gaps (2.6 mm down to 0.6 mm in nine settings) are unmeasured guesses.
 - The sheet node moves so that row 0 is `fed` past the roller line, and the edge grab converts the pointer hit into the sheet's local space. A sheet in the rollers cannot be lifted, and the crank does not turn while the sheet is lifted.
 - The step 5 check is `check.sh roller` and `check.sh sim`; the crank feel is judged by play.
+
+## Correction (2026-11-29, brittle dough, before step 6)
+
+- Experiment 1 asks which sheet can be folded and rolled again. The signal is breakage, not layers in the cross-section: dough past `SheetModel.BRITTLE_MOISTURE` (0.55, unmeasured) breaks when folded (along the crease), lifted (next to the fingers), or rolled (where the rollers press it). A broken cell stays broken, and a broken line has almost no bending stiffness, so the sheet folds there.
+- The signals come in this order on a sheet left open: edge cracks (about 10 minutes), white pattern (12), folds stop bonding (18), brittle (about 27 at the center). A headless check keeps brittle after bonding.
+- A bend breaks brittle dough when its strain, curvature times half the thickness, exceeds `BREAK_STRAIN` (5%). A curvature limit did not work: dry dough is so stiff that a lift never bent it past one.
+- The sheet is not split into pieces; a break shows as a ragged crack through the broken cells. Splitting the mesh and the sag grid is out of scope.
+- Roller controls after play: the crank is grabbed anywhere on the circle it sweeps, because the knob swings behind the side plate and into the bench at some angles, and with a sheet in the rollers nothing else could be pressed. With nothing thicker than the gap, the crank spins idle instead of starting a pass; cranking past the end of a pass started a pass that changed nothing but locked the dial.
+- The dial turns by a drag around it, not by taps. A pass that thins the sheet by more than `RollerModel.EASY_DRAFT` (0.75 mm) makes the crank heavy: it turns less than the hand drags, down to a quarter at `MAX_DRAFT` (1.3 mm). Beyond that the rollers slip and nothing goes in. Both values are unmeasured; they keep the usual two settings at a time easy all the way down, and they stop 2.6 mm to 0.6 mm in one pass. The widest setting has no draft limit: dough is folded and rolled again and again there, so dough folded two or three times (12 to 24 mm) goes through it.
+- On a sheet this dry the edges are already ragged, so a crease crack along the near edge is hard to tell from the edge cracks in a top view. Step 6 framing should show the crease away from the outline.
+
+## Correction (2026-11-29, playable comparison)
+
+The operator confirmed that moderately dry dough sags less and needs more crank effort, but still rolls normally.
+Severely dry dough is not gripped: the crank spins and the sheet does not advance.
+The first comparison uses fresh and moderately dry sheets, not a success/failure pair.
+
+1. Add moisture-dependent crank load and slipping in `sim/roller_model.gd`.
+   Verify identical sheets feed different distances for the same pointer motion, both complete a pass, and severe dryness spins without feed even at the widest gap.
+2. Add `scenes/experiment_1.tscn` and its script, reusing preview handling with two independent sheets and one roller.
+   Keep A/B state labels hidden, allow selecting, lifting, folding, cranking, and resetting; freeze drying by default for a controlled comparison, with an optional clock toggle.
+   Register a scene integration suite covering switching, input release, reset, and both complete passes.
+3. Set the experiment as the main scene and document its controls in `CLAUDE.md`.
+   Run all headless suites and real rendered captures, then inspect the image and perform an independent diff review.
+
+Moisture thresholds, load strength, and sample age are tuning values, not measured pasta-making facts.
+Use the existing primitive tools; new assets are unnecessary for this comparison.
+Do not commit until the operator has played and approved a commit plan.
+
+### Review corrections
+
+Grip is checked when a pass starts, so resampling dry edge rows cannot strand a sheet mid-pass.
+The optional clock advances bench drying between passes only.
+A released, parked sheet settles over subsequent frames instead of blocking the selection callback.
+
+The crank input is read on the knob's rotation plane, and the display direction follows the camera side.
+This keeps the visible knob following a clockwise pointer in both scenes and avoids grabbing the adjacent sheet edge as a crank gesture.
+Broken cells transfer to every overlapping resampled row so a narrow crack cannot disappear between sample centers.
+
+## Correction (2026-11-29, damage transport)
+
+Repeated overlap-OR resampling expanded a narrow crack into intact material during progressive rolling.
+The model now retains continuous damage intervals per column in row coordinates, transforms their endpoints through rolling and folding, and derives the cell mask for rendering and sag.
+Rasterized flags never become the source of the next damage transform.
+The regression checks progressive feed sizes, volume correction, uneven folds, and newly registered damage after rolling.

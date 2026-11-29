@@ -21,6 +21,19 @@ func run(_tree: SceneTree) -> void:
 	_repeated_roll_is_a_no_op()
 	_progressive_roll_matches_full_pass()
 	_partial_roll_leaves_the_rest()
+	expect(
+		SheetModel.BRITTLE_MOISTURE < SheetModel.BOND_MOISTURE,
+		"dough breaks only after folds have stopped bonding"
+	)
+	_fold_breaks_only_brittle_dough()
+	_roll_breaks_only_brittle_dough()
+	_bend_breaks_only_brittle_dough_bent_hard()
+	_broken_cells_survive_roll_and_fold()
+	_resample_keeps_a_narrow_break()
+	_partial_roll_does_not_spread_damage()
+	_partial_damage_can_break_further()
+	_damage_with_volume_correction()
+	_fold_maps_existing_damage()
 	_roll_sets_gap_thickness_and_length()
 	_roll_wider_than_sheet_changes_nothing()
 	_dry_only_lowers_moisture()
@@ -116,6 +129,60 @@ func _progressive_roll_matches_full_pass() -> void:
 		"short feeds end within one cell of one pass (%.4f vs %.4f)" % [fed.length(), full.length()]
 	)
 	expect(_thickest(fed) <= 0.0035 * (1.0 + 1e-6), "short feeds leave no cell above the gap")
+
+
+func _brittle(rows: int = 10) -> SheetModel:
+	return SheetModel.create(8, rows, CELL, START_THICKNESS, SheetModel.BRITTLE_MOISTURE - 0.05)
+
+
+## Moisture just above the brittle stage: folds do not bond, but nothing breaks.
+func _stiff_but_whole(rows: int = 10) -> SheetModel:
+	return SheetModel.create(8, rows, CELL, START_THICKNESS, SheetModel.BRITTLE_MOISTURE + 0.05)
+
+
+func _fold_breaks_only_brittle_dough() -> void:
+	var whole := _stiff_but_whole()
+	whole.fold(5)
+	expect(whole.broken.count(1) == 0, "a fold above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	brittle.fold(5)
+	var crease := brittle.length_cells - 1
+	expect(brittle.broken[brittle.index(crease, 3)] == 1, "a brittle fold breaks along the crease")
+	expect(brittle.broken[brittle.index(0, 3)] == 0, "a brittle fold leaves the far rows whole")
+
+
+func _roll_breaks_only_brittle_dough() -> void:
+	var whole := _stiff_but_whole()
+	whole.roll(0.002)
+	expect(whole.broken.count(1) == 0, "rolling above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	brittle.roll(0.002, 0.02)
+	expect(brittle.broken[brittle.index(0, 3)] == 1, "brittle dough crumbles where it went through")
+	var last := brittle.index(brittle.length_cells - 1, 3)
+	expect(brittle.broken[last] == 0, "brittle dough not yet fed is still whole")
+
+
+func _bend_breaks_only_brittle_dough_bent_hard() -> void:
+	var cells := PackedInt32Array([0, 1, 2])
+	# The curvature at which 3 mm dough reaches the breaking strain.
+	var limit := 2.0 * SheetModel.BREAK_STRAIN / START_THICKNESS
+	var hard := limit * 2.0
+	var whole := _stiff_but_whole()
+	expect(not whole.bend(cells, hard), "a hard bend above the brittle stage breaks nothing")
+	var brittle := _brittle()
+	expect(not brittle.bend(cells, limit * 0.5), "a gentle bend breaks nothing")
+	expect(brittle.bend(cells, hard), "a hard bend breaks brittle dough")
+	expect(brittle.broken[1] == 1 and brittle.broken[5] == 0, "only the bent cells break")
+
+
+func _broken_cells_survive_roll_and_fold() -> void:
+	var sheet := _brittle()
+	sheet.fold(5)
+	var before := sheet.broken.count(1)
+	sheet.moisture.fill(1.0)
+	sheet.roll(0.002)
+	expect(sheet.broken.count(1) >= before, "rolling does not heal a break")
+	expect(sheet.broken.size() == sheet.thickness.size(), "the break grid follows the sheet grid")
 
 
 func _partial_roll_leaves_the_rest() -> void:
@@ -251,3 +318,112 @@ func _laminated_survives_rolling() -> void:
 	sheet.fold(5)
 	sheet.roll(START_THICKNESS)
 	expect(sheet.laminated.count(1) == sheet.laminated.size(), "rolling does not heal lamination")
+
+
+func _resample_keeps_a_narrow_break() -> void:
+	var sheet := SheetModel.create(1, 3, 0.005, 0.004472, 1.0)
+	sheet.thickness[1] = 0.0026
+	sheet.moisture[1] = 0.5
+	sheet.bend(PackedInt32Array([1]), 100.0)
+	expect(sheet.broken.count(1) == 1, "fixture starts with one broken middle row")
+	sheet.roll(0.0026)
+	expect(sheet.broken.count(1) > 0, "resampling cannot erase a narrow broken row")
+
+
+func _cracked_middle() -> SheetModel:
+	var sheet := SheetModel.create(2, 24, 0.005, 0.003, 1.0)
+	var crack := sheet.index(10, 0)
+	sheet.moisture[crack] = 0.5
+	sheet.bend(PackedInt32Array([crack]), 100.0)
+	# Isolate transport of existing damage from additional brittle fractures.
+	sheet.moisture.fill(1.0)
+	return sheet
+
+
+func _partial_roll_does_not_spread_damage() -> void:
+	var full := _cracked_middle()
+	full.roll(0.0026)
+	for step_size in [0.001, 0.003]:
+		var partial := _cracked_middle()
+		var front := 0.0
+		while front < partial.length():
+			front += step_size
+			partial.roll(0.0026, front)
+		var full_extent := full.broken.count(1) * full.cell_length
+		var partial_extent := partial.broken.count(1) * partial.cell_length
+		print(
+			(
+				"damage extent: full=%.4f partial=%.4f feed=%.4f"
+				% [full_extent, partial_extent, step_size]
+			)
+		)
+		expect(
+			absf(partial_extent - full_extent) <= 2.0 * partial.cell_length,
+			"progressive rolling preserves damage extent within raster cell precision"
+		)
+
+
+func _partial_damage_can_break_further() -> void:
+	var sheet := SheetModel.create(1, 4, 0.005, 0.003, 1.0)
+	sheet.moisture[1] = 0.5
+	sheet.bend(PackedInt32Array([1]), 100.0)
+	sheet.roll(0.0026)
+	expect(sheet.broken[1] == 1, "first pass leaves partial damage in row 1")
+	sheet.roll(0.0013)
+	expect(sheet.broken[1] == 1, "a later pass also breaks the intact part of a brittle cell")
+
+
+func _damage_with_volume_correction() -> void:
+	var sheet := SheetModel.create(1, 10, 0.005, 0.0026, 1.0)
+	sheet.thickness[0] *= 1.4
+	sheet.thickness[1] *= 1.4
+	sheet.moisture[7] = 0.5
+	sheet.bend(PackedInt32Array([7]), 100.0)
+	sheet.moisture.fill(1.0)
+	sheet.roll(0.0026, 0.0025)
+	sheet.roll(0.0026, 0.0075)
+	expect(
+		sheet.broken[7] == 1 and sheet.broken[8] == 1, "damage follows corrected row coordinates"
+	)
+	expect(sheet.broken.count(1) == 2, "volume correction does not expand damage into row 9")
+	var mask := sheet.broken.duplicate()
+	sheet.roll(0.0026)
+	expect(sheet.broken == mask, "a repeated completed pass preserves the damage mask")
+
+
+func _fold_maps_existing_damage() -> void:
+	for crease in [3, 5, 7]:
+		var sheet := SheetModel.create(2, 10, 0.005, 0.003, 1.0)
+		# One interval crosses the crease; a separate one lies at the far edge.
+		for row in [0, crease - 1, crease]:
+			var cell := sheet.index(row, 0)
+			sheet.moisture[cell] = 0.5
+			sheet.bend(PackedInt32Array([cell]), 100.0)
+		sheet.moisture.fill(1.0)
+		sheet.fold(crease)
+		expect(
+			sheet.broken[sheet.index(sheet.length_cells - 1, 0)] == 1,
+			"crease damage survives folding"
+		)
+		var intact_column := true
+		for row in sheet.length_cells:
+			intact_column = intact_column and sheet.broken[sheet.index(row, 1)] == 0
+		expect(intact_column, "folding does not damage the neighboring column")
+		var front := 0.0
+		while front < sheet.length():
+			front += 0.001
+			sheet.roll(0.0026, front)
+		expect(
+			sheet.broken.count(1) < sheet.length_cells,
+			"folded damage does not fill a rolled column"
+		)
+		# New damage after a transform must survive the next transform too.
+		var new_cell := sheet.index(0, 1)
+		sheet.moisture[new_cell] = 0.5
+		expect(
+			sheet.bend(PackedInt32Array([new_cell]), 100.0),
+			"new damage can be registered after rolling"
+		)
+		sheet.moisture.fill(1.0)
+		sheet.roll(0.0022)
+		expect(sheet.broken[sheet.index(0, 1)] == 1, "new damage survives a later pass")

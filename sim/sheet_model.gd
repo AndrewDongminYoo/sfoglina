@@ -16,6 +16,16 @@ const WHITE_PATTERN_MOISTURE := 0.8
 const CRACK_MOISTURE := 0.75
 ## Moisture at or above this value lets two layers bond when folded.
 const BOND_MOISTURE := 0.7
+## Below this moisture dough has lost its give: a fold, a hard bend, or a pass
+## through the roller breaks it, and the sheet can no longer be shaped. A tuning
+## value: the center of a sheet left open reaches it after about 27 minutes.
+const BRITTLE_MOISTURE := 0.55
+## Brittle dough breaks when a bend stretches its outer face by more than this
+## fraction. Bending strain is curvature * thickness / 2, so a thick sheet breaks at
+## a gentler bend than a thin one. A curvature limit did not work: dry dough is so
+## stiff that it never bent past one. A tuning value: 3 mm dough breaks at a bend
+## radius under 3 cm.
+const BREAK_STRAIN := 0.05
 ## Moisture lost per second on the open bench. Tuned for a yolk-only dough, whose
 ## edges crack after about 10 minutes in the open: an edge cell reaches
 ## CRACK_MOISTURE at (1 - CRACK_MOISTURE) / (DRY_RATE * EDGE_FACTOR) = 600 s.
@@ -37,6 +47,11 @@ var thickness: PackedFloat32Array
 var moisture: PackedFloat32Array
 ## 1 where layers did not bond in a fold, 0 elsewhere.
 var laminated: PackedByteArray
+## Derived cell mask for rendering and bending. Mutations go through the model.
+var broken: PackedByteArray
+## Exact damage intervals per column in current row coordinates.
+## Never reconstruct these from the mask: repeated rasterization expands cracks.
+var _damage: Array[PackedVector2Array] = []
 
 
 static func create(
@@ -54,7 +69,33 @@ static func create(
 	sheet.moisture.fill(start_moisture)
 	sheet.laminated.resize(count)
 	sheet.laminated.fill(0)
+	sheet.broken.resize(count)
+	sheet.broken.fill(0)
+	for column in columns:
+		sheet._damage.append(PackedVector2Array())
 	return sheet
+
+
+## Bend the given cells to `curvature` (1/m). Brittle cells whose bending strain
+## exceeds BREAK_STRAIN break. Returns true when a cell broke.
+func bend(cells: PackedInt32Array, curvature: float) -> bool:
+	var changed := false
+	for i in cells:
+		if curvature * thickness[i] * 0.5 > BREAK_STRAIN and _breaks(i):
+			_record_break(i)
+			changed = true
+	return changed
+
+
+## True when cell `i` is brittle and has intact material that stress can break.
+func _breaks(i: int) -> bool:
+	if moisture[i] >= BRITTLE_MOISTURE:
+		return false
+	var row := i / width_cells
+	for span in _damage[i % width_cells]:
+		if span.x <= row and span.y >= row + 1:
+			return false
+	return true
 
 
 func index(row: int, column: int) -> int:
@@ -72,6 +113,13 @@ func volume() -> float:
 	return total * cell_width * cell_length
 
 
+func thickest() -> float:
+	var result := 0.0
+	for value in thickness:
+		result = maxf(result, value)
+	return result
+
+
 ## A pass through the roller at `gap`, starting at row 0. Cells thicker than the
 ## gap come out at the gap thickness, and the sheet gets longer so that the volume
 ## stays the same. Width does not change.
@@ -79,13 +127,15 @@ func volume() -> float:
 ## `front` is how much rolled sheet has come out of the roller, measured from row
 ## 0. Only rows that start before it are rolled, so the crank can feed the sheet a
 ## little at a time; rows already through are at the gap and do not change again.
+## Brittle cells that the rollers press thinner crumble and break.
 ## Returns true when the sheet changed.
 func roll(gap: float, front: float = INF) -> bool:
 	var row_lengths := PackedFloat32Array()
 	row_lengths.resize(length_cells)
 	var new_thickness := thickness.duplicate()
 	var total_length := 0.0
-	var changed := false
+	var thinned := false
+	var cracked := false
 	for row in length_cells:
 		row_lengths[row] = cell_length
 		if total_length < front:
@@ -96,13 +146,16 @@ func roll(gap: float, front: float = INF) -> bool:
 				before += thickness[i]
 				new_thickness[i] = minf(thickness[i], gap)
 				after += new_thickness[i]
+				if new_thickness[i] < thickness[i] and _breaks(i):
+					_record_break(i)
+					cracked = true
 			if after < before:
 				row_lengths[row] = cell_length * before / after
-				changed = true
+				thinned = true
 		total_length += row_lengths[row]
-	if changed:
+	if thinned:
 		_resample_rows(new_thickness, row_lengths, total_length)
-	return changed
+	return thinned or cracked
 
 
 ## Lose moisture for `seconds` on the bench. Under the cover, drying is slower.
@@ -118,10 +171,15 @@ func dry(seconds: float, covered: bool) -> void:
 ## Fold the sheet along the line between rows `at_row - 1` and `at_row`.
 ## Rows from `at_row` on turn over onto the rows before it. Where two layers meet,
 ## thickness adds. If either layer is below BOND_MOISTURE, the layers do not bond
-## and the cell is marked laminated. Row 0 of the result is the edge farthest from
-## the fold line.
+## and the cell is marked laminated. Brittle cells on both sides of the fold line
+## break along the crease. Row 0 of the result is the edge farthest from the fold
+## line.
 func fold(at_row: int) -> void:
 	assert(at_row > 0 and at_row < length_cells, "fold line must be inside the sheet")
+	for row in [at_row - 1, at_row]:
+		for column in width_cells:
+			if _breaks(index(row, column)):
+				_record_break(index(row, column))
 	var base_rows := at_row
 	var flap_rows := length_cells - at_row
 	var rows := maxi(base_rows, flap_rows)
@@ -153,10 +211,12 @@ func fold(at_row: int) -> void:
 				new_thickness[out] = thickness[only]
 				new_moisture[out] = moisture[only]
 				new_laminated[out] = laminated[only]
+	_fold_damage(at_row, rows)
 	length_cells = rows
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	_refresh_broken()
 
 
 func _is_edge(row: int, column: int) -> bool:
@@ -199,9 +259,65 @@ func _resample_rows(
 			new_moisture[out] = moisture[src]
 			new_laminated[out] = laminated[src]
 			resampled_volume += source_thickness[src]
+	_stretch_damage(row_lengths, total_length, rows)
 	new_cell_length = source_volume / (resampled_volume * cell_width)
 	length_cells = rows
 	cell_length = new_cell_length
 	thickness = new_thickness
 	moisture = new_moisture
 	laminated = new_laminated
+	_refresh_broken()
+
+
+func _record_break(i: int) -> void:
+	broken[i] = 1
+	var row := i / width_cells
+	_damage[i % width_cells].append(Vector2(row, row + 1))
+
+
+func _stretch_damage(row_lengths: PackedFloat32Array, total_length: float, rows: int) -> void:
+	var ends := PackedFloat64Array([0.0])
+	for size in row_lengths:
+		ends.append(ends[-1] + size)
+	for column in width_cells:
+		for i in _damage[column].size():
+			var span := _damage[column][i]
+			for endpoint in 2:
+				var row := clampi(floori(span[endpoint]), 0, length_cells - 1)
+				var fraction := clampf(span[endpoint] - row, 0.0, 1.0)
+				span[endpoint] = (ends[row] + fraction * row_lengths[row]) * rows / total_length
+			_damage[column][i] = span
+
+
+func _fold_damage(at_row: int, rows: int) -> void:
+	for column in width_cells:
+		for i in _damage[column].size():
+			var span := _damage[column][i]
+			var a := rows - absf(span.x - at_row)
+			var b := rows - absf(span.y - at_row)
+			var end := float(rows) if span.x <= at_row and span.y >= at_row else maxf(a, b)
+			_damage[column][i] = Vector2(minf(a, b), end)
+
+
+## Merge exact intervals, then rasterize once for readers. The mask is never
+## input to another geometric transform, so edge rounding cannot accumulate.
+func _refresh_broken() -> void:
+	broken.resize(width_cells * length_cells)
+	broken.fill(0)
+	for column in width_cells:
+		var spans: Array[Vector2] = []
+		for span in _damage[column]:
+			spans.append(span)
+		spans.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+		var merged := PackedVector2Array()
+		for span in spans:
+			if not merged.is_empty() and span.x <= merged[-1].y:
+				merged[-1] = Vector2(merged[-1].x, maxf(merged[-1].y, span.y))
+			else:
+				merged.append(span)
+		_damage[column] = merged
+		for span in merged:
+			var first := clampi(floori(span.x), 0, length_cells)
+			var end := clampi(ceili(span.y), 0, length_cells)
+			for row in range(first, end):
+				broken[index(row, column)] = 1

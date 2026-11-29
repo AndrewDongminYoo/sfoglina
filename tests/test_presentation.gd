@@ -26,6 +26,11 @@ func _state_image_mirrors_model() -> void:
 	expect(absf(image.get_pixel(1, 2).r - 0.4) <= 1.0 / 255.0, "red is the cell moisture")
 	expect(absf(image.get_pixel(0, 0).r - 1.0) <= 1.0 / 255.0, "other cells keep their moisture")
 	expect(image.get_pixel(1, 2).g == 0.0, "green is zero for a bonded cell")
+	expect(image.get_pixel(1, 2).b == 0.0, "blue is zero for a whole cell")
+	sheet.moisture[sheet.index(3, 2)] = 0.5
+	sheet.bend(PackedInt32Array([sheet.index(3, 2)]), 100.0)
+	image = SheetVisual.build_state_image(sheet)
+	expect(image.get_pixel(2, 3).b == 1.0, "blue is one for a broken cell")
 
 
 func _triangles_face_their_normals() -> void:
