@@ -5,22 +5,34 @@ extends RefCounted
 ## through, row 0 first, and the sheet thins and lengthens as it comes out, so the
 ## crank is the work itself and not a progress bar.
 
-## Gap per dial setting, in meters. Unmeasured: a guess at a manual pasta machine,
-## from just under fresh dough (3 mm) to the thinnest setting.
-const GAPS: Array[float] = [0.0026, 0.0022, 0.0019, 0.0016, 0.0013, 0.0011, 0.0009, 0.0007, 0.0006]
-const ROLLER_RADIUS := 0.015
+## Gap per dial setting, in meters: the approximate sheet thickness of each setting
+## of a Marcato Atlas 150, 0 (thickest) to 9, from the manufacturer's chart.
+## Approximate values, not measurements.
+const GAPS: Array[float] = [
+	0.0048, 0.0037, 0.0031, 0.0024, 0.0018, 0.0015, 0.0010, 0.0008, 0.0006, 0.0005
+]
+## Estimated from photos of the machine, as in tools/blender/pasta_machine.py.
+const ROLLER_RADIUS := 0.016
 ## Fastest the crank turns, in radians per second. A fast mouse flick is fed at
 ## this speed over the next frames instead of in one jump.
 const MAX_CRANK_SPEED := TAU * 2.0
-## The draft is how much thinner one pass makes the sheet: its thickest part minus
-## the gap. Up to EASY_DRAFT the crank turns freely. Beyond it the crank gets heavy:
-## it turns less than the hand drags, down to HEAVY_GAIN at MAX_DRAFT. Beyond
-## MAX_DRAFT the rollers cannot bite: the crank turns and nothing goes in. Skipping
-## the steps of the dial is the point of having them. Tuning values, unmeasured:
-## EASY_DRAFT lets the usual two settings at a time stay easy all the way down.
-const EASY_DRAFT := 0.00075
-const MAX_DRAFT := 0.0013
+## Crank turn above the speed cap waits for the next frames, up to this much, so
+## the crank stops soon after the hand does.
+const MAX_PENDING_CRANK := TAU * 0.5
+## The draft is how much thinner one pass makes the sheet, as a share of its
+## thickest part. Up to EASY_DRAFT the crank turns freely. Beyond it the crank gets
+## heavy: it turns less than the hand drags, down to HEAVY_GAIN at MAX_DRAFT. Beyond
+## MAX_DRAFT the rollers cannot bite: the crank turns and nothing goes in. A share,
+## not a length, because the thick settings are far apart: the usual two settings
+## at a time thin the sheet by 35 to 44% all the way down. Tuning values the user
+## confirmed by feel, not measurements.
+const EASY_DRAFT := 0.45
+const MAX_DRAFT := 0.60
 const HEAVY_GAIN := 0.25
+## The first settings take dough folded in half or more without a draft limit: the
+## user's chart names setting 1 for the first folding passes, and folded dough
+## there turns easily.
+const FREE_SETTINGS := 2
 ## Experimental grip threshold, independent of the fracture threshold.
 ## Mean moisture avoids a few dry edge cells stopping the entire sheet.
 const GRIP_MOISTURE := 0.55
@@ -35,6 +47,10 @@ var fed := 0.0
 var passes := 0
 ## Total crank turn applied, in radians. The rig turns the crank arm by this.
 var turned := 0.0
+## True while the sheet sits in the top of the machine, ready for a pass or in one.
+## A finished pass leaves the sheet on the bench in front of the machine, and the
+## crank spins idle until feed_again() puts the sheet back in.
+var loaded := true
 var _pending_angle := 0.0
 var _dial_angle := 0.0
 
@@ -57,7 +73,21 @@ func in_pass() -> bool:
 ## Thickness is stored as 32-bit floats, so a cell rolled to the gap can read a hair
 ## above it; the comparison has a small tolerance.
 func can_feed() -> bool:
-	return in_pass() or sheet.thickest() > gap() * (1.0 + 1e-6)
+	return loaded and (in_pass() or sheet.thickest() > gap() * (1.0 + 1e-6))
+
+
+## Put a sheet that came out back into the top of the machine. The sheet goes in
+## with the end that came out first, so its rows keep their order.
+func feed_again() -> void:
+	if not in_pass():
+		loaded = true
+
+
+## Take a sheet that waits in the top of the machine out onto the bench, to fold
+## it. A sheet in a pass stays in.
+func take_out() -> void:
+	if not in_pass():
+		loaded = false
 
 
 ## Move the dial by `steps`. The dial does not move while a sheet is in the roller.
@@ -81,21 +111,25 @@ func dial_gesture(angle: float) -> void:
 		turn_dial(steps)
 
 
+## Share of the thickest part that one pass at the current gap rolls away.
 func draft() -> float:
-	return maxf(0.0, sheet.thickest() - gap())
+	var thickest := sheet.thickest()
+	if thickest <= 0.0:
+		return 0.0
+	return maxf(0.0, 1.0 - gap() / thickest)
 
 
 ## 0 when the crank turns freely, rising to 1 at MAX_DRAFT.
 func crank_load() -> float:
 	var draft_load := 0.0
-	if not _widest():
+	if not _draft_free():
 		draft_load = clampf((draft() - EASY_DRAFT) / (MAX_DRAFT - EASY_DRAFT), 0.0, 1.0)
 	var dry_load := clampf((1.0 - mean_moisture()) / (1.0 - GRIP_MOISTURE), 0.0, 1.0)
 	return maxf(draft_load, dry_load)
 
 
 func slipping() -> bool:
-	return mean_moisture() < GRIP_MOISTURE or (not _widest() and draft() > MAX_DRAFT)
+	return mean_moisture() < GRIP_MOISTURE or (not _draft_free() and draft() > MAX_DRAFT)
 
 
 func mean_moisture() -> float:
@@ -105,11 +139,11 @@ func mean_moisture() -> float:
 	return total / sheet.moisture.size()
 
 
-## The widest setting is where dough is folded and rolled again and again, so dough
-## folded two or three times must go through it. The draft limit starts at the
-## second setting.
-func _widest() -> bool:
-	return dial == 0
+## Dough is folded and rolled again and again at the first settings, so dough
+## folded two or three times must go through them. The draft limit starts after
+## FREE_SETTINGS.
+func _draft_free() -> bool:
+	return dial < FREE_SETTINGS
 
 
 ## Add a crank turn in radians; forward is positive. The crank only turns forward.
@@ -118,11 +152,18 @@ func crank(angle: float) -> void:
 		_pending_angle += angle
 
 
+## Drop crank turn that has not been applied yet, when the hand lets go.
+func stop_crank() -> void:
+	_pending_angle = 0.0
+
+
 ## Apply the crank turned since the last frame, up to the speed cap. Returns true
 ## when the sheet changed shape, so the caller rebuilds the mesh at most once a frame.
 func advance(dt: float) -> bool:
 	var turn := minf(_pending_angle, MAX_CRANK_SPEED * dt)
-	_pending_angle = 0.0
+	# The camera sees the crank's orbit almost edge-on, so an even hand motion
+	# arrives in bursts; dropping the turn above the cap lost over half of it.
+	_pending_angle = minf(_pending_angle - turn, MAX_PENDING_CRANK)
 	if turn <= 0.0:
 		return false
 	# Once gripped, finish this pass. Resampling can change mean moisture as dry
@@ -138,14 +179,8 @@ func advance(dt: float) -> bool:
 	if fed >= sheet.length():
 		passes += 1
 		fed = 0.0
+		loaded = false
 	return changed
-
-
-## Z of the sheet's center so that row 0 has come `fed` past the roller line at
-## `roller_z`, moving toward -Z. Between passes `fed` is 0: the sheet waits on the
-## entry side with row 0 at the rollers.
-func sheet_center_z(roller_z: float) -> float:
-	return roller_z + sheet.length() * 0.5 - fed
 
 
 ## Signed turn in radians from `previous` to `current` around `hub`, on screen.

@@ -52,6 +52,9 @@ const BEND_MODULUS := 2.0e5
 const DRY_STIFFENING := 8.0
 ## Bending stiffness of a broken line: next to nothing, so it acts as a hinge.
 const BROKEN_STIFFNESS := 1.0
+## Below the roller gap the rollers still guide the sheet straight down for this
+## far; past it the sheet hangs free.
+const EXIT_GUIDE := 0.012
 
 var sheet: SheetModel
 ## Grid node count across (X) and along (Z) the sheet.
@@ -59,6 +62,13 @@ var columns: int
 var rows: int
 var rest: PackedVector3Array
 var position: PackedVector3Array
+## Local Z offset of a flat sheet's rest layout. The machine moves a sheet that is
+## not in it in front of the gap; the rest layout itself stays centered for UVs.
+var lay_offset := 0.0
+## True while the sheet runs through the roller gap (see feed()).
+var feeding: bool:
+	get:
+		return _feeding
 
 ## The chain: node k lies on grid line k counted from the held edge. `along` is
 ## the distance from the held edge's rest line into the sheet; `height` is Y.
@@ -73,6 +83,15 @@ var _previous_height := PackedFloat32Array()
 var _spacing := PackedFloat32Array()
 var _inverse_mass := PackedFloat32Array()
 var _bend_compliance := PackedFloat32Array()
+## Arc length of each chain node from row 0, along the sheet at rest.
+var _arc := PackedFloat32Array()
+
+## Feed mode: the sheet runs through the roller gap. `_path` is the entry path in
+## local Z and Y, from the gap up through the machine and down to the bench, then
+## flat along +Z. `_fed` is how far row 0 has come out of the gap.
+var _feeding := false
+var _path := PackedVector2Array()
+var _fed := 0.0
 
 
 func _init(value: SheetModel) -> void:
@@ -80,8 +99,21 @@ func _init(value: SheetModel) -> void:
 	rebuild()
 
 
-## Recreate the grid flat on the bench. Call after roll or fold.
+## Recreate the grid after roll or fold. A sheet outside the machine lies flat on
+## the bench, `lay_offset` along Z. A sheet in the machine keeps its shape: the
+## part still above the gap goes back on the entry path, and the part that hangs
+## takes the old profile at the same distance from row 0.
 func rebuild() -> void:
+	var old_arc := _arc.duplicate()
+	var old_z := PackedFloat32Array()
+	var old_height := _height.duplicate()
+	var old_previous_z := PackedFloat32Array()
+	var old_previous_height := _previous_height.duplicate()
+	if _feeding:
+		var old_origin := _axis_value(rest[_middle_node(0)])
+		for k in _along.size():
+			old_z.append(old_origin + _along[k])
+			old_previous_z.append(old_origin + _previous_along[k])
 	var width := sheet.width_cells * sheet.cell_width
 	var length := sheet.length()
 	columns = maxi(3, roundi(width / NODE_SPACING) + 1)
@@ -93,10 +125,24 @@ func rebuild() -> void:
 			var v := float(row) / (rows - 1)
 			rest.append(Vector3((u - 0.5) * width, 0.0, (v - 0.5) * length))
 	position = rest.duplicate()
+	if not _feeding:
+		for i in position.size():
+			position[i].z += lay_offset
 	_holding = false
 	_lift = 0.0
 	_target_lift = 0.0
 	_start_chain(Edge.FIRST_ROW)
+	if _feeding and not old_arc.is_empty():
+		var origin := _axis_value(rest[_middle_node(0)])
+		for k in chain_count():
+			if _is_held(k):
+				continue
+			_along[k] = _sample(old_arc, old_z, _arc[k]) - origin
+			_height[k] = _sample(old_arc, old_height, _arc[k])
+			_previous_along[k] = _sample(old_arc, old_previous_z, _arc[k]) - origin
+			_previous_height[k] = _sample(old_arc, old_previous_height, _arc[k])
+		_project_held_and_bench()
+		_write_profile()
 
 
 ## Read thickness and moisture from the model. Call after dry.
@@ -160,6 +206,7 @@ func _node_spacing(k: int) -> float:
 ## Start holding `edge`. The chain restarts from the current shape, so a sheet
 ## that has settled flat can be lifted by another edge.
 func hold_edge(edge: Edge) -> void:
+	_feeding = false
 	_start_chain(edge)
 	_holding = true
 	_lift = 0.0
@@ -173,8 +220,32 @@ func set_lift(height: float) -> void:
 	_target_lift = clampf(height, 0.0, max_lift())
 
 
+## Let go of the sheet: of a held edge, or at the end of a pass, of the rollers.
+## Every node then hangs or lies free and settles where it is.
 func release() -> void:
 	_holding = false
+	_feeding = false
+
+
+## Run the sheet through the roller gap with row 0 `fed` meters out. Call every
+## frame of a pass, before step(). `path` is the entry path in local Z and Y: it
+## starts at the gap and must not turn back toward -Z.
+func feed(path: PackedVector2Array, fed: float) -> void:
+	var starting := not _feeding or _edge != Edge.FIRST_ROW
+	_path = path
+	_fed = fed
+	_holding = false
+	if starting:
+		_feeding = true
+		_start_chain(Edge.FIRST_ROW)
+		for k in chain_count():
+			_previous_along[k] = _along[k]
+			_previous_height[k] = _height[k]
+		_project_held_and_bench()
+		for k in chain_count():
+			_previous_along[k] = _along[k]
+			_previous_height[k] = _height[k]
+		_write_profile()
 
 
 ## The highest the held edge may rise: a fraction of the span across it.
@@ -276,6 +347,10 @@ func _curvature(k: int) -> float:
 func _break_sharp_bends() -> bool:
 	var broke := false
 	for k in range(1, chain_count() - 1):
+		# The entry path is placed, not bent by a hand, and its corners are not
+		# dough bending.
+		if _feeding and _is_held(k):
+			continue
 		var curvature := _curvature(k)
 		if curvature <= 0.0:
 			continue
@@ -335,6 +410,8 @@ func _substep(dt: float) -> void:
 ## held node acts as a hinge and the strip hangs straight down at any stiffness.
 ## Only the height is held: a hand peels the sheet and drifts inward as it rises.
 func _is_held(k: int) -> bool:
+	if _feeding:
+		return _arc[k] >= _fed - EXIT_GUIDE
 	return _holding and k < 2
 
 
@@ -358,11 +435,41 @@ func _keep_order() -> void:
 
 
 func _project_held_and_bench() -> void:
+	var origin := _axis_value(rest[_middle_node(0)]) if _feeding else 0.0
 	for k in chain_count():
-		if _is_held(k):
+		if _feeding and _is_held(k):
+			var point := _feed_point(_arc[k] - _fed)
+			_along[k] = point.x - origin
+			_height[k] = point.y
+		elif _is_held(k):
 			_height[k] = _lift
 		elif _height[k] < 0.0:
 			_height[k] = 0.0
+
+
+## Where the sheet is `distance` meters past the gap on the entry path (positive)
+## or below the gap, guided straight down by the rollers (negative).
+func _feed_point(distance: float) -> Vector2:
+	if distance < 0.0:
+		return _path[0] + Vector2(0.0, distance)
+	var left := distance
+	for k in _path.size() - 1:
+		var segment := _path[k].distance_to(_path[k + 1])
+		if left <= segment:
+			return _path[k].lerp(_path[k + 1], left / maxf(segment, 1e-9))
+		left -= segment
+	return _path[-1] + Vector2(left, 0.0)
+
+
+## Linear interpolation of `values` at arc length `at`, clamped to the ends.
+static func _sample(arcs: PackedFloat32Array, values: PackedFloat32Array, at: float) -> float:
+	if at <= arcs[0]:
+		return values[0]
+	for k in range(1, arcs.size()):
+		if at <= arcs[k]:
+			var t := (at - arcs[k - 1]) / maxf(arcs[k] - arcs[k - 1], 1e-9)
+			return lerpf(values[k - 1], values[k], t)
+	return values[-1]
 
 
 func _solve_stretch(k: int) -> void:
@@ -450,6 +557,12 @@ func _start_chain(edge: Edge) -> void:
 			_spacing[k - 1] = absf(_axis_value(rest[i]) - _axis_value(rest[_middle_node(k - 1)]))
 	_previous_along = _along.duplicate()
 	_previous_height = _height.duplicate()
+	_arc.resize(count)
+	var total := 0.0
+	for k in count:
+		_arc[k] = total
+		if k < count - 1:
+			total += _spacing[k]
 	refresh_from_sheet()
 
 

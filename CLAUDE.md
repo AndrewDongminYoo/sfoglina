@@ -13,20 +13,25 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh rol
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
+BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
 trunk check
 ```
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`, and CI runs it on Linux with the pinned Godot version.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
+`build_assets.sh` rebuilds `assets/pasta_machine.glb` from `tools/blender/pasta_machine.py` with the Blender version in `.blender-version`. The `.glb` is committed so that CI does not need Blender; change the script and rebuild, and do not edit the `.glb`.
 
 ## Play experiment 1
 
 Run the project (F6 for `scenes/experiment_1.tscn`, or F5 for the main scene).
-Use the A/B buttons to load either sheet into the same roller; the other rests on the left.
-Drag an edge upward to lift, drag clockwise around the crank to feed, and turn the dial in either direction to change the gap.
-The panel shows the current roller gap in millimeters, marked as a provisional value.
-Use Fold to fold the active sheet in half and Reset to restore both samples.
+The pasta machine is clamped at the right edge of the bench, and the crank turns in the air beside it.
+Use the A/B buttons to put either sheet into the top of the machine; the other rests on the left.
+Drag clockwise around the crank to feed the sheet down through the rollers; it hangs and lies down on the bench in front.
+Turn the dial in either direction to change the gap between passes.
+The panel shows the dial setting and its gap in millimeters, from the manufacturer's approximate chart.
+After a pass the sheet is out on the bench: drag its edge upward to lift it, use 반으로 접기 to fold it in half, and use 다시 넣기 to carry it back into the top of the machine.
+Reset restores both samples.
 Finish a pass before switching sheets or folding.
 The clock is frozen by default for repeatable comparison; the clock toggle enables real-time bench drying between passes.
 A is fresh and B has 840 seconds of simulated bench drying; the experiment hides these state labels.

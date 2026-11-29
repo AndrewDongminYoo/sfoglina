@@ -1,28 +1,35 @@
 extends Node3D
 
-## Preview: one sheet on a bench, the hand-cranked roller at its far end, a fixed
-## oblique camera, and a debug panel.
-## - Press near a sheet edge and drag up to lift it; release to put it down.
-## - Press the crank and drag around it to feed the sheet through.
+## Preview: one sheet and the hand-cranked pasta machine clamped at the right edge
+## of the bench, a fixed camera in front of the machine on the crank side, and a
+## debug panel.
+## - The sheet starts with its end in the top of the machine. Press the crank and
+##   drag around it to feed the sheet down through the rollers; it hangs and lies
+##   down on the bench in front.
 ## - Press the dial and drag around it: clockwise makes the gap thinner.
+## - Between passes, press near the edge of the sheet on the bench and drag up to
+##   lift it; release to put it down.
+## - "Feed again" moves the sheet from the bench back into the top of the machine,
+##   the end that came out first going in first. "Fold" folds it in half on the
+##   bench and turns it so the folded edge goes in first.
 ##
 ## Capture mode renders one frame to a PNG and quits. User arguments:
 ##   --capture=<path>    write the PNG and quit
 ##   --moisture=<value>  set every cell to this moisture
 ##   --dry-seconds=<s>   dry the sheet on the open bench (edges dry faster)
-##   --fold              fold the sheet in half
-##   --lift=<meters>     hold the far edge at this height and let the sheet settle
-##   --near              with --lift, hold the near edge instead; the far edge is
-##                       next to the rollers, which hide it from the side camera
+##   --fold              fold the sheet in half (it is then out on the bench)
 ##   --dial=<steps>      turn the dial this many settings thinner first
 ##   --crank=<radians>   turn the crank this far at the current dial setting
-##   --closeup           move the camera to the sheet edge
-##   --side              look at the sheet from the side
+##   --feed-again=<frames>  start "Feed again" and run this many animation frames
+##   --lift=<meters>     take the sheet out onto the bench, hold its front edge at
+##                       this height and let it settle
+##   --closeup           move the camera to the hanging sheet
+##   --side              look at the machine from the crank side
 
 const COLUMNS := 16
-const ROWS := 24
+const ROWS := 12
 const CELL := 0.005
-const START_THICKNESS := 0.003
+const START_THICKNESS := 0.008
 const CAPTURE_FRAMES := 8
 const DRY_STEP_SECONDS := 120
 ## Grid steps to let the sheet settle after it is put down.
@@ -32,9 +39,26 @@ const GRID_STEP := 1.0 / 60.0
 ## A press farther than this from every outline node misses the sheet.
 const GRAB_REACH := 0.015
 const LIFT_PER_PIXEL := 0.0003
-## The roller line: row 0 of a fresh sheet rests here.
-const ROLLER_Z := -0.06
-## Screen distance, in pixels, within which a press hits the crank knob or the dial.
+## The bench: its top is y = 0 and its right edge is BENCH_EDGE_X.
+const BENCH_SIZE := Vector3(0.5, 0.02, 1.4)
+const BENCH_EDGE_X := 0.25
+## The machine stands on the bench with its crank-side rail at the bench edge, so
+## the clamp grips under the edge and the crank turns in the air beside it.
+## MACHINE_X is the middle of the rollers: the rail's outer face is 0.099 m out.
+const MACHINE_X := BENCH_EDGE_X - 0.099
+const NIP_Z := -0.05
+## The sheet's path into the machine, in sheet-local Z (+Z is the back of the
+## machine) and Y: the roller gap, up through the slot on top, over the back of the
+## machine, and down to the bench. Matches tools/blender/pasta_machine.py.
+const ENTRY_PATH: Array[Vector2] = [
+	Vector2(0.0, 0.105), Vector2(0.0, 0.142), Vector2(0.04, 0.147), Vector2(0.2, 0.0)
+]
+## A sheet out of the machine lies flat this far in front of the gap.
+const FRONT_GAP := 0.03
+const FEED_AGAIN_FRAMES := 45
+## How high the sheet is carried over the machine while it is fed again.
+const FEED_AGAIN_LIFT := 0.12
+## Screen distance, in pixels, within which a press hits the dial.
 const HANDLE_REACH := 28.0
 const DIAL_DEAD_RADIUS := 6.0
 
@@ -45,6 +69,7 @@ var _camera := Camera3D.new()
 var _moisture_slider := HSlider.new()
 var _moisture_label := Label.new()
 var _roller_label := Label.new()
+var _feed_again_button := Button.new()
 var _holding := false
 var _cranking := false
 var _grab_mouse_y := 0.0
@@ -52,6 +77,10 @@ var _dialing := false
 ## Pointer position at the last crank or dial gesture event.
 var _gesture_mouse := Vector2.ZERO
 var _settle_frames_left := 0
+## "Feed again" animation: frames left, and the grid positions it moves between.
+var _feed_frames_left := 0
+var _feed_from := PackedVector3Array()
+var _feed_to := PackedVector3Array()
 
 
 func _ready() -> void:
@@ -69,19 +98,26 @@ func _ready() -> void:
 		_roller.turn_dial(int(options["dial"]))
 	if options.has("crank"):
 		_crank_now(float(options["crank"]))
+	if options.has("feed-again"):
+		_feed_again()
+		for frame in int(options["feed-again"]):
+			_frame()
 	if options.has("lift"):
-		var edge := SagGrid.Edge.LAST_ROW if options.has("near") else SagGrid.Edge.FIRST_ROW
-		_sheet_mesh.grid.lift_edge(float(options["lift"]), LIFT_SETTLE_STEPS, GRID_STEP, edge)
+		if _roller.loaded and not _roller.in_pass():
+			_roller.take_out()
+			_lay_flat(_sheet_mesh)
+		_sheet_mesh.grid.lift_edge(
+			float(options["lift"]), LIFT_SETTLE_STEPS, GRID_STEP, SagGrid.Edge.FIRST_ROW
+		)
 		_sheet_mesh.refresh_state()
 		_sheet_mesh.redraw()
 	if options.has("closeup"):
-		# The sheet edge is a few centimeters away, closer than the default near plane.
 		_camera.near = 0.001
-		_camera.position = Vector3(0.0, 0.012, 0.06)
-		_camera.look_at(Vector3(0.0, 0.003, 0.03))
+		_camera.position = Vector3(MACHINE_X + 0.06, 0.09, NIP_Z + 0.2)
+		_camera.look_at(Vector3(MACHINE_X, 0.05, NIP_Z))
 	if options.has("side"):
-		_camera.position = Vector3(0.24, 0.04, 0.02)
-		_camera.look_at(Vector3(0.0, 0.012, 0.02))
+		_camera.position = Vector3(0.7, 0.12, NIP_Z + 0.02)
+		_camera.look_at(Vector3(MACHINE_X, 0.07, NIP_Z))
 	if options.has("capture"):
 		_capture(String(options["capture"]))
 
@@ -102,6 +138,12 @@ func _build_world() -> void:
 	environment.background_color = Color(0.16, 0.15, 0.14)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.55, 0.52, 0.48)
+	# The machine is chrome, which shows only what it reflects: give it a sky to
+	# reflect while the background stays a plain color.
+	var sky := Sky.new()
+	sky.sky_material = ProceduralSkyMaterial.new()
+	environment.sky = sky
+	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
@@ -111,27 +153,36 @@ func _build_world() -> void:
 	light.shadow_enabled = true
 	add_child(light)
 
-	# Long enough for a sheet rolled to three times its length on either side of
-	# the rollers.
+	# Room for a sheet rolled long, in front of the machine and behind it.
 	var bench_mesh := BoxMesh.new()
-	bench_mesh.size = Vector3(0.5, 0.02, 0.9)
+	bench_mesh.size = BENCH_SIZE
 	var bench_material := StandardMaterial3D.new()
 	bench_material.albedo_color = Color(0.45, 0.31, 0.2)
 	bench_material.roughness = 0.8
 	var bench := MeshInstance3D.new()
 	bench.mesh = bench_mesh
 	bench.material_override = bench_material
-	bench.position.y = -0.01
+	bench.position = Vector3(BENCH_EDGE_X - BENCH_SIZE.x * 0.5, -BENCH_SIZE.y * 0.5, 0.0)
 	add_child(bench)
 
 	add_child(_sheet_mesh)
-	_rig.position.z = ROLLER_Z
+	_place_sheet_mesh(_sheet_mesh, MACHINE_X)
+	_rig.position = Vector3(MACHINE_X, 0.0, NIP_Z)
 	add_child(_rig)
 
-	_camera.position = Vector3(0.0, 0.2, 0.2)
+	# In front of the machine on the crank side, looking down: the crank orbit
+	# shows as a wide ellipse and the sheet that comes out faces the camera.
 	_camera.fov = 45.0
 	add_child(_camera)
-	_camera.look_at(Vector3(0.0, 0.0, -0.03))
+	_camera.position = Vector3(0.52, 0.4, 0.5)
+	_camera.look_at(Vector3(0.06, 0.05, 0.05))
+
+
+## Sheet-local +Z points to the back of the machine, so a sheet comes out of the
+## gap toward world +Z, in front of the machine.
+func _place_sheet_mesh(mesh: SheetMesh, x: float) -> void:
+	mesh.position = Vector3(x, 0.0, NIP_Z)
+	mesh.rotation = Vector3(0.0, PI, 0.0)
 
 
 func _build_panel() -> void:
@@ -146,6 +197,9 @@ func _build_panel() -> void:
 	box.add_child(_moisture_slider)
 	box.add_child(_roller_label)
 	var dry_step := func() -> void: _dry(DRY_STEP_SECONDS)
+	_feed_again_button.text = "Feed again"
+	_feed_again_button.pressed.connect(_feed_again)
+	box.add_child(_feed_again_button)
 	var entries := [
 		["Fold", _fold],
 		["Dry %ds" % DRY_STEP_SECONDS, dry_step],
@@ -164,12 +218,27 @@ func _build_panel() -> void:
 func _reset() -> void:
 	_holding = false
 	_cranking = false
+	_feed_frames_left = 0
 	var sheet := SheetModel.create(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 	_roller = RollerModel.new(sheet)
 	_sheet_mesh.set_sheet(sheet)
+	_insert(_sheet_mesh)
 	_moisture_slider.set_value_no_signal(1.0)
 	_update_label()
 	_place_sheet()
+
+
+## Put a sheet in the top of the machine at once, row 0 at the gap.
+func _insert(mesh: SheetMesh) -> void:
+	mesh.grid.feed(PackedVector2Array(ENTRY_PATH), 0.0)
+	mesh.redraw()
+
+
+## Lay a sheet that is out of the machine flat on the bench in front of the gap.
+func _lay_flat(mesh: SheetMesh) -> void:
+	mesh.grid.release()
+	mesh.grid.lay_offset = -mesh.sheet.length() * 0.5 - FRONT_GAP
+	mesh.rebuild()
 
 
 func _set_moisture(value: float) -> void:
@@ -189,14 +258,60 @@ func _dry(seconds: float) -> void:
 	_update_label()
 
 
+## Fold the sheet in half on the bench. The fold leaves the crease in the last row;
+## the folded edge goes into the machine first, so the sheet is turned around.
 func _fold() -> void:
-	if _roller.in_pass() or _sheet_mesh.sheet.length_cells < 2:
+	if (
+		_roller.in_pass()
+		or _cranking
+		or _dialing
+		or _feed_frames_left > 0
+		or _sheet_mesh.sheet.length_cells < 2
+	):
 		return
+	_roller.take_out()
 	_sheet_mesh.sheet.fold(_sheet_mesh.sheet.length_cells / 2)
+	_sheet_mesh.sheet.reverse_rows()
 	# A rebuilt grid has new node indices, so a held edge is let go.
 	_holding = false
-	_sheet_mesh.rebuild()
+	_lay_flat(_sheet_mesh)
 	_place_sheet()
+
+
+## Carry the sheet from the bench back into the top of the machine. The sheet goes
+## in with row 0 first and keeps its state; the pass count does not change.
+func _feed_again() -> void:
+	if (
+		_roller.loaded
+		or _roller.in_pass()
+		or _holding
+		or _cranking
+		or _dialing
+		or _feed_frames_left > 0
+	):
+		return
+	var grid := _sheet_mesh.grid
+	_feed_from = grid.position.duplicate()
+	grid.feed(PackedVector2Array(ENTRY_PATH), 0.0)
+	_feed_to = grid.position.duplicate()
+	grid.position = _feed_from.duplicate()
+	_feed_frames_left = FEED_AGAIN_FRAMES
+	_place_sheet()
+
+
+func _animate_feed_again() -> void:
+	_feed_frames_left -= 1
+	var t := smoothstep(0.0, 1.0, 1.0 - float(_feed_frames_left) / FEED_AGAIN_FRAMES)
+	var grid := _sheet_mesh.grid
+	var lift := Vector3(0.0, sin(PI * t) * FEED_AGAIN_LIFT, 0.0)
+	for i in grid.position.size():
+		grid.position[i] = _feed_from[i].lerp(_feed_to[i], t) + lift
+	if _feed_frames_left == 0:
+		grid.position = _feed_to.duplicate()
+		# Turn queued while the sheet was moving must not feed it once it is in.
+		_roller.stop_crank()
+		_roller.feed_again()
+	_sheet_mesh.redraw()
 
 
 ## Turn the crank right away, frame by frame, for capture mode.
@@ -205,32 +320,50 @@ func _crank_now(angle: float) -> void:
 	var left := angle
 	while left > 0.0:
 		_roller.crank(minf(left, per_frame))
-		if _roller.advance(GRID_STEP):
-			_sheet_mesh.rebuild()
+		_frame()
 		left -= per_frame
 	_place_sheet()
 
 
-## The sheet grid runs only while the sheet is held or settling, which keeps an
-## idle frame free. The step length is fixed, so a slow frame does not change the
-## stiffness. The roller applies the crank once per frame, so the mesh is rebuilt
-## at most once a frame however many mouse events arrive.
+## The grid steps while the sheet is in a pass, held, or settling, and sleeps
+## otherwise, which keeps an idle frame free. The step length is fixed, so a slow
+## frame does not change the stiffness. The roller applies the crank once per
+## frame, so the mesh is rebuilt at most once a frame however many mouse events
+## arrive.
 func _physics_process(_delta: float) -> void:
+	_frame()
+
+
+func _frame() -> void:
+	if _feed_frames_left > 0:
+		_animate_feed_again()
+		_place_sheet()
+		return
 	if not _holding and _roller.advance(GRID_STEP):
 		_sheet_mesh.rebuild()
+	var grid := _sheet_mesh.grid
+	if _roller.loaded:
+		grid.feed(PackedVector2Array(ENTRY_PATH), _roller.fed)
+		if _roller.in_pass():
+			_settle_frames_left = SETTLE_FRAMES
+	elif grid.feeding:
+		# The pass ended: the sheet is out and falls onto the bench.
+		grid.release()
+		_settle_frames_left = SETTLE_FRAMES
+	if _holding or _settle_frames_left > 0:
+		_settle_frames_left -= 1
+		if grid.step(GRID_STEP):
+			_sheet_mesh.refresh_state()
+		_sheet_mesh.redraw()
 	_place_sheet()
-	if not _holding and _settle_frames_left <= 0:
-		return
-	_settle_frames_left -= 1
-	if _sheet_mesh.grid.step(GRID_STEP):
-		_sheet_mesh.refresh_state()
-	_sheet_mesh.redraw()
 
 
 func _place_sheet() -> void:
-	_sheet_mesh.position.z = _roller.sheet_center_z(ROLLER_Z)
 	_rig.set_crank_angle(_roller.turned, _camera)
 	_rig.set_dial_angle(_roller.dial * RollerModel.DIAL_STEP_ANGLE)
+	_feed_again_button.disabled = (
+		_roller.loaded or _roller.in_pass() or _holding or _feed_frames_left > 0
+	)
 	_update_roller_label()
 
 
@@ -266,9 +399,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_place_sheet()
 
 
-## The crank and the dial sit next to the far sheet edge, so they are hit-tested
-## before the edge grab.
+## The crank and the dial are hit-tested before the sheet. The sheet is lifted only
+## when it is out of the machine, between passes.
 func _press(screen_position: Vector2) -> void:
+	if _feed_frames_left > 0:
+		return
 	if _on_crank(screen_position):
 		_cranking = true
 		_gesture_mouse = screen_position
@@ -277,13 +412,12 @@ func _press(screen_position: Vector2) -> void:
 		# could jump several settings at once without the hand noticing.
 		_dialing = true
 		_gesture_mouse = screen_position
-	elif not _roller.in_pass():
+	elif not _roller.loaded:
 		_grab(screen_position)
 
 
-## A press anywhere on the circle the crank sweeps grabs it. Pressing the knob
-## alone was not enough: at some angles the knob swings behind the side plate and
-## into the bench, and with a sheet in the rollers nothing else could be pressed.
+## A press anywhere on the circle the crank sweeps grabs it, so the knob does not
+## have to be hit exactly while it moves.
 func _on_crank(screen_position: Vector2) -> bool:
 	var point := _rig.crank_point(_camera, screen_position)
 	return point.is_finite() and point.length() <= RollerRig.CRANK_ARM + 0.01
@@ -294,8 +428,8 @@ func _near(world_position: Vector3, screen_position: Vector2) -> bool:
 
 
 ## Hold the sheet edge nearest the pointer on the bench plane. SagGrid bends the
-## sheet across that edge only and caps the lift height. The sheet node moves with
-## the roller, so the hit point is taken into its local space first.
+## sheet across that edge only and caps the lift height. The hit point is taken
+## into the sheet's local space first.
 func _grab(screen_position: Vector2) -> void:
 	var origin := _camera.project_ray_origin(screen_position)
 	var direction := _camera.project_ray_normal(screen_position)
@@ -311,6 +445,8 @@ func _grab(screen_position: Vector2) -> void:
 
 
 func _release() -> void:
+	if _cranking:
+		_roller.stop_crank()
 	_cranking = false
 	_dialing = false
 	if not _holding:
@@ -329,12 +465,14 @@ func _update_label() -> void:
 
 func _update_roller_label() -> void:
 	_roller_label.text = (
-		"Dial %d: gap %.1f mm (unmeasured) / passes %d"
-		% [_roller.dial + 1, _roller.gap() * 1000.0, _roller.passes]
+		"Dial %d: gap %.1f mm (manufacturer chart) / passes %d"
+		% [_roller.dial, _roller.gap() * 1000.0, _roller.passes]
 	)
 	# The dial and the edge grab wait while the sheet is in the rollers; say so.
 	if _roller.in_pass():
 		_roller_label.text += "\nIn the rollers: turn the crank to finish the pass"
+	elif not _roller.loaded:
+		_roller_label.text += "\nOut on the bench: lift or fold it, or feed it again"
 	elif not _roller.can_feed():
 		_roller_label.text += "\nNothing to roll at this setting: turn the dial thinner"
 	if _roller.can_feed():
@@ -356,4 +494,3 @@ func _capture(path: String) -> void:
 		get_tree().quit(1)
 		return
 	print("CAPTURED: %s" % path)
-	get_tree().quit(0)
