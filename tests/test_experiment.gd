@@ -124,6 +124,13 @@ func run(tree: SceneTree) -> void:
 	for frame in 90:
 		scene._physics_process(1.0 / 60.0)
 	expect(mesh.grid.chain_height(0) < released_height, "parked sheet settles across frames")
+	# A pass laid it and an edge lift made it a plain sheet: switched back, it still
+	# waits on the bench for "feed again".
+	scene._select_sample(0)
+	expect(
+		scene._sheet_mesh == mesh and not mesh.grid.feeding and not scene._roller.loaded,
+		"a lifted sheet switched back to waits for feed again"
+	)
 	# Repeated folds reach one row; another press must not assert.
 	scene._reset()
 	for i in 10:
@@ -139,6 +146,10 @@ func run(tree: SceneTree) -> void:
 	scene._reset()
 	scene._crank_now(30.0)
 	_feed_again(scene)
+	_fold_on_the_table(scene)
+	_switch_back_while_laying(scene)
+	_feed_again_over_the_edge(scene)
+	_stack_that_cannot_roll(scene)
 	scene.queue_free()
 	await tree.process_frame
 
@@ -351,3 +362,291 @@ func _shaping_controls(scene: Experiment) -> void:
 	)
 	expect(scene._letter_fold_button.disabled, "letter fold control waits under three rows")
 	scene._reset()
+
+
+## A long sheet is laid as it comes out. The hand stops the crank, takes the part
+## that hangs from the rollers, and drags it back toward the machine: the sheet
+## folds where it meets the bench. "Feed again" carries the stack over the machine
+## as it is, and switching to the other sample keeps it.
+func _fold_on_the_table(scene: Experiment) -> void:
+	scene._reset()
+	scene._thin_to(6)
+	var grid: SagGrid = scene._sheet_mesh.grid
+	_crank_until_laid(scene, 0.06)
+	expect(grid.laid != null and scene._roller.in_pass(), "setup: a long sheet is laid in a pass")
+	if grid.laid == null:
+		return
+	var hanging := grid.hanging_nodes()
+	expect(hanging.size() > 2, "part of the sheet hangs from the rollers")
+	# The side of the hanging part, as far from the middle line as there is dough.
+	var middle := hanging[hanging.size() / 2]
+	var side := middle
+	for i in grid.hanging_nodes(true):
+		var off := absf(grid.rest[i].x - grid.rest[middle].x)
+		if grid.thickness_at(i) > 0.0 and off > absf(grid.rest[side].x - grid.rest[middle].x):
+			side = i
+	var side_press := scene._camera.unproject_position(
+		scene._sheet_mesh.to_global(grid.position[side])
+	)
+	var middle_press := scene._camera.unproject_position(
+		scene._sheet_mesh.to_global(grid.position[middle])
+	)
+	expect(
+		side_press.distance_to(middle_press) > scene.HANDLE_REACH,
+		"setup: the side of the sheet is out of reach of the middle line"
+	)
+	scene._press(side_press)
+	expect(scene._folding, "a press on the side of the hanging part takes it")
+	scene._release()
+	var press := scene._camera.unproject_position(
+		scene._sheet_mesh.to_global(grid.position[hanging[hanging.size() / 2]])
+	)
+	var motion := InputEventMouseMotion.new()
+	# Dragged toward the front, the way it is laid: no fold.
+	scene._press(press)
+	expect(scene._folding and not scene._cranking, "a press on the hanging part takes it")
+	motion.position = _toward(scene, press, -0.05)
+	scene._unhandled_input(motion)
+	scene._physics_process(1.0 / 60.0)
+	scene._release()
+	expect(grid.laid.layers() == 1, "a drag the way it is laid does not fold")
+	var tip: float = grid.laid.tip
+	var laid := _middle_line(grid, tip)
+	scene._press(press)
+	motion.position = _toward(scene, press, 0.05)
+	scene._unhandled_input(motion)
+	for frame in 10:
+		scene._physics_process(1.0 / 60.0)
+	expect(
+		_middle_line(grid, tip) == laid,
+		"pressing and dragging the hanging part leaves the laid layer"
+	)
+	scene._release()
+	expect(
+		grid.laid.layers() == 2 and is_equal_approx(grid.laid.folds[0], tip),
+		"a drag back toward the machine folds the sheet at the tip"
+	)
+	expect(grid.laid.direction() > 0.0, "after the fold the sheet is laid toward the machine")
+	# Fold again before the layer reaches the machine end, so the last layer goes to
+	# the front.
+	_crank_until_laid(scene, grid.laid.limit() - 0.005)
+	grid.laid.fold_at_tip()
+	scene._crank_now(60.0)
+	expect(
+		not scene._roller.loaded and grid.laid != null, "the pass ends with the stack on the bench"
+	)
+	var row0 := grid.position[grid.index(0, grid.columns / 2)]
+	scene._press(scene._camera.unproject_position(scene._sheet_mesh.to_global(row0)))
+	expect(not scene._holding, "a stack is not lifted by an edge")
+	scene._release()
+	_feed_again_from_a_stack(scene)
+	# Lay and fold again, one setting thinner, and park the stack: switching samples
+	# keeps it.
+	scene._roller.turn_dial(1)
+	_crank_until_laid(scene, 0.06)
+	scene._sheet_mesh.grid.laid.fold_at_tip()
+	scene._crank_now(60.0)
+	var parked: SagGrid = scene._sheet_mesh.grid
+	expect(parked.laid != null, "setup: a second stack")
+	var stack := parked.position.duplicate()
+	scene._select_sample(1)
+	for frame in 5:
+		scene._physics_process(1.0 / 60.0)
+	expect(
+		parked.laid != null and parked.position == stack, "switching samples keeps the parked stack"
+	)
+	# Back to the first sample: its stack stays on the bench in front of the machine,
+	# as it is, until "feed again" carries it in.
+	scene._select_sample(0)
+	for frame in 5:
+		scene._physics_process(1.0 / 60.0)
+	expect(
+		scene._sheet_mesh.grid == parked and parked.laid != null and parked.position == stack,
+		"switching back to a sample keeps its stack"
+	)
+	expect(
+		not scene._roller.loaded and not scene._feed_again_button.disabled,
+		"a stack switched back to waits for feed again"
+	)
+
+
+## Right after a pass the hand still lays the rest of the sheet down. Switching to
+## the other sample and back at once must let it finish, not freeze it halfway.
+func _switch_back_while_laying(scene: Experiment) -> void:
+	scene._reset()
+	scene._thin_to(6)
+	var grid: SagGrid = scene._sheet_mesh.grid
+	_crank_until_laid(scene, 0.06)
+	var frames := 0
+	while scene._roller.in_pass() and frames < 3000:
+		scene._roller.crank(RollerModel.MAX_CRANK_SPEED / 60.0)
+		scene._physics_process(1.0 / 60.0)
+		frames += 1
+	scene._roller.stop_crank()
+	expect(grid.laid != null and grid._rest_frames > 0, "setup: the hand lays the rest down")
+	scene._feed_again_button.pressed.emit()
+	expect(
+		scene._feed_frames_left == 0 and scene._feed_again_button.disabled,
+		"feed again waits until the hand has laid the rest down"
+	)
+	scene._select_sample(1)
+	scene._select_sample(0)
+	for frame in SagGrid.REST_FRAMES + 5:
+		scene._physics_process(1.0 / 60.0)
+	expect(
+		grid._rest_frames == 0,
+		"switching back while laying lets the hand finish (%d left)" % grid._rest_frames
+	)
+
+
+## A sheet laid over the front edge of the bench is not a tidy stack: "feed again"
+## takes it in straight, so the loop over the edge does not turn up into the air
+## behind the machine.
+func _feed_again_over_the_edge(scene: Experiment) -> void:
+	scene._reset()
+	var grid: SagGrid = scene._sheet_mesh.grid
+	scene._sheet_mesh.bench_front_z = -0.12
+	grid.bench_front_z = -0.12
+	_lay_a_pass(scene, 6)
+	expect(grid.laid != null and grid.laid.overhangs(), "setup: the sheet hangs over the edge")
+	scene._feed_again_button.pressed.emit()
+	expect(
+		scene._feed_frames_left > 0 and scene._feed_turned.is_empty() and not grid.fed_from_stack,
+		"a sheet over the front edge goes in straight, not turned over"
+	)
+	scene._sheet_mesh.bench_front_z = Preview.BENCH_FRONT_Z
+	grid.bench_front_z = Preview.BENCH_FRONT_Z
+	scene._reset()
+
+
+## A stack fed again at a setting with nothing to press does not hold the samples:
+## the crank cannot pull it in, so switching takes it out of the machine.
+func _stack_that_cannot_roll(scene: Experiment) -> void:
+	scene._reset()
+	var grid: SagGrid = scene._sheet_mesh.grid
+	_lay_a_pass(scene, 6)
+	scene._feed_again_button.pressed.emit()
+	for frame in Preview.FEED_AGAIN_FRAMES + 1:
+		scene._physics_process(1.0 / 60.0)
+	expect(grid.fed_from_stack, "setup: the laid sheet is fed again as it lies")
+	# As if the sheet were rolled at the thinnest setting already.
+	var sheet := scene._sheet_mesh.sheet
+	for i in sheet.thickness.size():
+		if sheet.thickness[i] > 0.0:
+			sheet.thickness[i] = RollerModel.GAPS[-1]
+	scene._roller.turn_dial(RollerModel.GAPS.size())
+	expect(not scene._roller.can_feed(), "setup: nothing to press at the thinnest setting")
+	scene._select_sample(1)
+	expect(scene._selected == 1, "a stack that cannot be rolled does not block switching")
+	scene._reset()
+
+
+## Finish a pass at setting `dial` and wait until the hand has laid the sheet down.
+func _lay_a_pass(scene: Experiment, dial: int) -> void:
+	scene._thin_to(dial)
+	scene._finish_pass_now()
+	var grid: SagGrid = scene._sheet_mesh.grid
+	var frames := 0
+	while (scene._settle_frames_left > 0 or grid.resting) and frames < 3000:
+		scene._physics_process(1.0 / 60.0)
+		frames += 1
+
+
+## Crank until `length` of the sheet is laid in this pass.
+func _crank_until_laid(scene: Experiment, length: float) -> void:
+	var frames := 0
+	while frames < 3000:
+		var laid: LaidPath = scene._sheet_mesh.grid.laid
+		if laid != null and scene._roller.in_pass() and laid.tip >= length:
+			break
+		scene._roller.crank(RollerModel.MAX_CRANK_SPEED / 120.0)
+		scene._physics_process(1.0 / 60.0)
+		frames += 1
+	scene._roller.stop_crank()
+
+
+## "Feed again" on a stack: it turns over the machine as it is, lands behind the
+## machine still in layers, then goes in row 0 first with its state and the pass
+## count kept (see _feed_again()).
+func _feed_again_from_a_stack(scene: Experiment) -> void:
+	var grid: SagGrid = scene._sheet_mesh.grid
+	var sheet := scene._sheet_mesh.sheet
+	var thickness := sheet.thickness.duplicate()
+	var passes: int = scene._roller.passes
+	scene._feed_again_button.pressed.emit()
+	var turned_frame := int(Preview.FEED_AGAIN_FRAMES * 0.6)
+	for frame in turned_frame:
+		scene._physics_process(1.0 / 60.0)
+	var behind := true
+	var low := INF
+	var high := -INF
+	for p in scene._feed_turned:
+		behind = behind and p.z > Preview.ENTRY_PATH[-1].x
+		low = minf(low, p.y)
+		high = maxf(high, p.y)
+	expect(
+		not scene._feed_turned.is_empty() and behind,
+		"feed again turns the stack over onto the bench behind the machine"
+	)
+	expect(
+		high - low > 0.001,
+		"behind the machine the stack is still in layers (%.4f m)" % (high - low)
+	)
+	for frame in Preview.FEED_AGAIN_FRAMES - turned_frame + 1:
+		scene._physics_process(1.0 / 60.0)
+	expect(scene._roller.loaded and grid.laid == null, "after the move the sheet is in the machine")
+	expect(sheet.thickness == thickness, "feeding a stack again keeps thickness")
+	expect(scene._roller.passes == passes, "feeding a stack again keeps the pass count")
+	var row0 := scene._sheet_mesh.to_global(grid.position[grid.index(0, grid.columns / 2)])
+	expect(
+		row0.distance_to(scene._rig.nip_position()) < 0.002,
+		"a stack goes in from its first-out end, at the roller gap (%s)" % row0
+	)
+	# What is drawn, not the target of the move: the sheet behind the machine stays
+	# off the flat entry path, before the crank turns and while it turns.
+	expect(
+		_highest_behind(scene) > 0.001,
+		"after the move the stack is still behind the machine (%.4f m)" % _highest_behind(scene)
+	)
+	var selected := scene._selected
+	scene._select_sample(1 - selected)
+	expect(
+		scene._selected == selected and _highest_behind(scene) > 0.001,
+		"a stack fed again stays in the machine until the crank pulls it in"
+	)
+	for frame in 30:
+		scene._roller.crank(RollerModel.MAX_CRANK_SPEED / 120.0)
+		scene._physics_process(1.0 / 60.0)
+	scene._roller.stop_crank()
+	expect(
+		_highest_behind(scene) > 0.001,
+		"while cranking the stack is still behind the machine (%.4f m)" % _highest_behind(scene)
+	)
+
+
+## Highest middle-line node of the sheet on the bench behind the machine, 2 cm or
+## more past the end of the entry path.
+func _highest_behind(scene: Experiment) -> float:
+	var grid: SagGrid = scene._sheet_mesh.grid
+	var high := 0.0
+	for row in grid.rows:
+		var p := grid.position[grid.index(row, grid.columns / 2)]
+		if p.z > Preview.ENTRY_PATH[-1].x + 0.02:
+			high = maxf(high, p.y)
+	return high
+
+
+## Screen point `meters` along the bench (+Z toward the machine) from `from`, at
+## the height of the press.
+func _toward(scene: Experiment, from: Vector2, meters: float) -> Vector2:
+	var point: Vector2 = scene._hand_point(from)
+	var local := Vector3(0.0, point.y, point.x + meters)
+	return scene._camera.unproject_position(scene._sheet_mesh.to_global(local))
+
+
+func _middle_line(grid: SagGrid, arc: float) -> PackedVector3Array:
+	var line := PackedVector3Array()
+	for row in grid.rows:
+		if grid._arc[row] <= arc:
+			line.append(grid.position[grid.index(row, grid.columns / 2)])
+	return line

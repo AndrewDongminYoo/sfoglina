@@ -7,6 +7,7 @@ The product brief is `PRODUCT.md`. The current work is experiment 1, planned in 
 
 ```bash
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh entry
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
@@ -14,6 +15,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh pre
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
 trunk check
 ```
@@ -28,14 +30,20 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 Run the project (F6 for `scenes/experiment_1.tscn`, or F5 for the main scene).
 The pasta machine is clamped at the right edge of the bench, and the crank turns in the air beside it.
 Use the A/B buttons to put either sheet into the top of the machine; the other rests on the left.
-Drag clockwise around the crank to feed the sheet down through the rollers; it hangs and lies down on the bench in front.
+A sheet that a pass laid on the bench, straight or in a stack, stays as it is when switched: it waits in front of the machine until 다시 넣기.
+Drag clockwise around the crank to feed the sheet down through the rollers; it hangs and is laid on the bench from its first-out end toward the front.
+To lay a long sheet in a zigzag, stop the crank, press the part that hangs from the rollers, and drag it back toward the machine: the sheet folds where it meets the bench, and cranking again lays the next part on top toward the machine.
+With no fold, a sheet of about 1.6 m or more reaches the front edge of the bench while it is laid and hangs over it; a shorter sheet does not reach it.
+At the end of a pass the hand lays the rest of the sheet down in the same direction; a layer that goes to the machine stops at the first-out end, and the rest falls onto the stack.
+다시 넣기 on a stack turns it over the machine onto the bench behind it; the top layer goes up into the machine, and the layers under it stay there until cranking pulls them in.
+A thin sheet in the air lets the bench or the machine show through it.
 Turn the dial in either direction to change the gap between passes.
 The panel shows the dial setting and its gap in millimeters, from the manufacturer's approximate chart.
-After a pass the sheet is out on the bench: drag its edge upward to lift it, use 반으로 접기 to fold it in half, and use 다시 넣기 to carry it back into the top of the machine.
+After a pass the sheet is out on the bench: drag the edge of a sheet that lies straight upward to lift it (a folded stack is not lifted), use 반으로 접기 to fold it in half, and use 다시 넣기 to carry it back into the top of the machine.
 Use 세 겹 접기 to fold both ends to the middle in three layers, which puts the round ends of the hand-made disc inside and makes the ends straight.
 Use 90° 돌리기 to turn a sheet that is out on the bench, so its length becomes its width; a sheet longer than the 150 mm rollers does not turn.
 Reset restores both samples.
-Finish a pass before switching sheets, folding, or turning.
+Finish a pass before switching sheets, folding, or turning; a stack fed again stays in the machine until it is cranked through, and 다시 넣기 waits until the hand has laid the rest down.
 The clock is frozen by default for repeatable comparison; the clock toggle enables real-time bench drying between passes.
 A is fresh and B has 840 seconds of simulated bench drying; the experiment hides these state labels.
 Both must still fold and roll, while B resists cranking and sags less.
@@ -51,3 +59,4 @@ Moisture grip and load values are experimental tuning, not measurements.
 - A lifted sheet is a strip: `SagGrid` holds one whole edge, solves one chain across it, and copies that profile to every parallel line. A 2D cloth crumpled, stretched, and folded over itself without self-collision. Lifting a corner or part of an edge waits for a later experiment.
 - `tests/test_sag.gd` checks each lift case that once broke in the preview, at the preview's step length. Add a case there before changing `SagGrid`.
 - A new test suite is registered in `SUITES` in `tests/run_tests.gd`.
+- The laid sheet (`presentation/laid_path.gd`) is presentation state in `SagGrid`, kept in meters of sheet from row 0. Laid nodes are placed, not solved; only the part between the tip and the roller exit is one chain.
