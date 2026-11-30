@@ -46,7 +46,7 @@ func _build_panel() -> void:
 	var hint := Label.new()
 	hint.text = (
 		"손잡이를 시계 방향으로 돌려 반죽을 롤러에 통과시키세요."
-		+ "\n길게 나오는 반죽은 손잡이를 멈추고, 늘어진 부분을 반대쪽으로 끌어 접어 놓습니다."
+		+ "\n길게 나오는 반죽은 손잡이를 멈추고, 늘어진 부분을 놓이는 방향의 반대쪽으로 끌어 접습니다."
 		+ "\n곧게 놓인 반죽은 가장자리를 위로 끌어 들어 볼 수 있습니다."
 		+ "\n다이얼은 양방향으로 돌립니다."
 	)
@@ -191,3 +191,8 @@ func _physics_process(delta: float) -> void:
 func _update_roller_label() -> void:
 	# Report the machine setting without revealing either sheet's moisture or load.
 	_roller_label.text = "다이얼 %d · 롤러 간격 %.1f mm" % [_roller.dial, _roller.gap() * 1000.0]
+	# The way to drag the hanging part to fold it changes with each fold.
+	var laid := _sheet_mesh.grid.laid
+	if _roller.in_pass() and laid != null:
+		var way := "기계 쪽" if laid.direction() < 0.0 else "앞쪽"
+		_roller_label.text += "\n접으려면 손잡이를 멈추고 늘어진 부분을 %s으로 끌어 보세요." % way

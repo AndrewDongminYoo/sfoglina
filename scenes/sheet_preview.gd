@@ -9,8 +9,9 @@ extends Node3D
 ## - Press the dial and drag around it: clockwise makes the gap thinner.
 ## - A long sheet is laid on the bench as it comes out, first toward the front. To
 ##   fold it, stop the crank, press the part that hangs from the rollers, and drag
-##   it the other way: the sheet folds where it meets the bench, and the next part
-##   is laid on top in the other direction.
+##   it the other way: as soon as the drag is 2 cm long, the sheet folds where it
+##   meets the bench, and the next part is laid on top in the other direction. The
+##   hanging part follows the hand but does not stretch.
 ## - Between passes, press near the edge of a sheet that lies straight on the
 ##   bench and drag up to lift it; release to put it down.
 ## - "Feed again" moves the sheet from the bench back into the top of the machine,
@@ -109,6 +110,8 @@ var _settle_frames_left := 0
 ## pressed, in sheet-local Z and Y.
 var _folding := false
 var _fold_press := Vector2.ZERO
+## True once the current drag of the hanging part has folded the sheet.
+var _folded := false
 ## "Feed again" animation: frames left, and the grid positions it moves between.
 var _feed_frames_left := 0
 var _feed_from := PackedVector3Array()
@@ -658,6 +661,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var point := _hand_point(motion.position)
 			if point.is_finite():
 				_sheet_mesh.grid.drag_point = point
+				_fold_if_dragged()
 		elif _cranking:
 			_roller.crank(_rig.crank_gesture(_camera, _gesture_mouse, motion.position))
 			_gesture_mouse = motion.position
@@ -702,6 +706,7 @@ func _press_hanging(screen_position: Vector2) -> void:
 			if not point.is_finite():
 				return
 			_folding = true
+			_folded = false
 			_fold_press = point
 			grid.drag_point = point
 			return
@@ -765,16 +770,21 @@ func _release() -> void:
 	_settle_frames_left = SETTLE_FRAMES
 
 
-## The hand lets go of the hanging part. Dragged far enough against the lay
-## direction, it folds the sheet where it meets the bench, and the lay direction
-## reverses. The hanging part then hangs from the gap again.
+## Dragged far enough against the lay direction, the hanging part folds the sheet
+## where it meets the bench at once, and the lay direction reverses. One drag
+## makes one fold.
+func _fold_if_dragged() -> void:
+	var grid := _sheet_mesh.grid
+	if _folded or grid.laid == null:
+		return
+	if (grid.drag_point.x - _fold_press.x) * grid.laid.direction() <= -FOLD_DRAG:
+		_folded = grid.laid.fold_at_tip()
+
+
+## The hand lets go of the hanging part, which then hangs from the gap again.
 func _end_fold() -> void:
 	_folding = false
-	var grid := _sheet_mesh.grid
-	var dragged := grid.drag_point.x - _fold_press.x
-	grid.drag_point = Vector2.INF
-	if grid.laid != null and dragged * grid.laid.direction() <= -FOLD_DRAG:
-		grid.laid.fold_at_tip()
+	_sheet_mesh.grid.drag_point = Vector2.INF
 	_settle_frames_left = SETTLE_FRAMES
 	_place_sheet()
 
@@ -794,7 +804,10 @@ func _update_roller_label() -> void:
 	# The dial and the edge grab wait while the sheet is in the rollers; say so.
 	if _roller.in_pass():
 		_roller_label.text += "\nIn the rollers: turn the crank to finish the pass"
-		_roller_label.text += "\nTo fold, stop and drag the hanging part the other way"
+		var laid := _sheet_mesh.grid.laid
+		if laid != null:
+			var way := "the machine" if laid.direction() < 0.0 else "the front"
+			_roller_label.text += "\nTo fold, stop and drag the hanging part toward %s" % way
 	elif not _roller.loaded:
 		_roller_label.text += "\nOut on the bench: lift, fold, or turn it, or feed it again"
 	elif not _roller.can_feed():
