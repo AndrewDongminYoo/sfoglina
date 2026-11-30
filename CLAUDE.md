@@ -32,7 +32,7 @@ The pasta machine is clamped at the right edge of the bench, and the crank turns
 Use the A/B buttons to put either sheet into the top of the machine; the other rests on the left.
 A sheet that a pass laid on the bench, straight or in a stack, stays as it is when switched: it waits in front of the machine until 다시 넣기.
 Drag clockwise around the crank to feed the sheet down through the rollers; it hangs and is laid on the bench from its first-out end toward the front.
-To lay a long sheet in a zigzag, stop the crank, press the part that hangs from the rollers, and drag it back toward the machine: the sheet folds where it meets the bench, and cranking again lays the next part on top toward the machine.
+To lay a long sheet in a zigzag, stop the crank, press the part that hangs from the rollers, and drag it against the way it is laid (toward the machine first; the panel says which way): once the drag is 2 cm long the sheet folds where it meets the bench, and cranking again lays the next part on top the other way. The hanging part follows the hand but does not stretch.
 With no fold, a sheet of about 1.6 m or more reaches the front edge of the bench while it is laid and hangs over it; a shorter sheet does not reach it.
 At the end of a pass the hand lays the rest of the sheet down in the same direction; a layer that goes to the machine stops at the first-out end, and the rest falls onto the stack.
 다시 넣기 on a stack turns it over the machine onto the bench behind it; the top layer goes up into the machine, and the layers under it stay there until cranking pulls them in.

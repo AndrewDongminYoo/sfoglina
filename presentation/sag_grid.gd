@@ -784,7 +784,8 @@ func _place_laid() -> void:
 
 
 ## The hand holds the hanging part at drag_point: it lies on a curve from the tip
-## through that point to the roller exit, with no solve.
+## through that point to the roller exit, with no solve, and no longer than the
+## hanging part (HandSupport.drag_points).
 func _follow_drag() -> void:
 	var origin := _axis_value(rest[_middle_node(0)])
 	var first := _solve_from()
@@ -794,13 +795,18 @@ func _follow_drag() -> void:
 	var exit := _path[0] - Vector2(0.0, EXIT_GUIDE)
 	var tip := Vector2(_along[first] + origin, _height[first])
 	var hand := Vector2(drag_point.x, maxf(drag_point.y, _floor.z if laid != null else 0.0))
-	var control := hand * 2.0 - (tip + exit) * 0.5
-	var span := _arc[mini(last + 1, chain_count() - 1)] - _arc[first]
+	# The curve ends at the exit guide, where the sheet has run _fed - EXIT_GUIDE.
+	var span := _fed - EXIT_GUIDE - _arc[first]
+	var offsets := PackedFloat32Array()
 	for k in range(first + 1, last + 1):
-		var u := (_arc[k] - _arc[first]) / maxf(span, 1e-9)
-		var p := tip.lerp(control, u).lerp(control.lerp(exit, u), u)
+		offsets.append(_arc[k] - _arc[first])
+	# The hand holds the part, so the support of the free hand does not apply.
+	var under := _floor if laid != null else Vector3(INF, -INF, 0.0)
+	var points := HandSupport.drag_points(tip, hand, exit, span, offsets, under)
+	for k in range(first + 1, last + 1):
+		var p := points[k - first - 1]
 		_along[k] = p.x - origin
-		_height[k] = maxf(p.y, _floor_at(k))
+		_height[k] = p.y
 		_previous_along[k] = _along[k]
 		_previous_height[k] = _height[k]
 

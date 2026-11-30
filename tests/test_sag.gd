@@ -815,6 +815,22 @@ func _fold_lays_the_next_part_on_top() -> void:
 		var p := grid.position[i]
 		on_curve = on_curve and p.y > 0.0
 	expect(on_curve, "the dragged part follows the pointer above the bench")
+	# A pointer far past the reach of the hanging part pulls it taut, no longer.
+	grid.drag_point = Vector2(-0.6, 0.3)
+	grid.feed(path, fed)
+	grid.step(STEP)
+	expect(
+		_max_stretch(grid) < 1.02,
+		"a far drag does not stretch the sheet (%.3f)" % _max_stretch(grid)
+	)
+	# Low over the bench and the stack, the curve may run under them; lifted onto
+	# them, it still does not stretch.
+	for hand in [Vector2(-0.1, 0.0), Vector2(0.02, 0.0), Vector2(-0.3, 0.01)]:
+		grid.drag_point = hand
+		grid.feed(path, fed)
+		grid.step(STEP)
+		var low := _max_stretch(grid)
+		expect(low < 1.02, "a drag low at %s does not stretch the sheet (%.3f)" % [hand, low])
 	grid.drag_point = Vector2.INF
 	expect(
 		_same_nodes(first, _laid_nodes(grid, grid.laid.tip)) < 1e-6,

@@ -405,11 +405,15 @@ func _fold_on_the_table(scene: Experiment) -> void:
 	# Dragged toward the front, the way it is laid: no fold.
 	scene._press(press)
 	expect(scene._folding and not scene._cranking, "a press on the hanging part takes it")
-	motion.position = _toward(scene, press, -0.05)
+	motion.position = _toward(scene, press, -0.5)
 	scene._unhandled_input(motion)
 	scene._physics_process(1.0 / 60.0)
-	scene._release()
 	expect(grid.laid.layers() == 1, "a drag the way it is laid does not fold")
+	var stretch := _hanging_stretch(grid)
+	expect(
+		stretch < 1.02, "a far drag the way it is laid does not stretch the sheet (%.3f)" % stretch
+	)
+	scene._release()
 	var tip: float = grid.laid.tip
 	var laid := _middle_line(grid, tip)
 	scene._press(press)
@@ -421,11 +425,15 @@ func _fold_on_the_table(scene: Experiment) -> void:
 		_middle_line(grid, tip) == laid,
 		"pressing and dragging the hanging part leaves the laid layer"
 	)
-	scene._release()
 	expect(
-		grid.laid.layers() == 2 and is_equal_approx(grid.laid.folds[0], tip),
-		"a drag back toward the machine folds the sheet at the tip"
+		scene._folding and grid.laid.layers() == 2 and is_equal_approx(grid.laid.folds[0], tip),
+		"a drag back toward the machine folds the sheet at the tip before the hand lets go"
 	)
+	motion.position = _toward(scene, press, 0.1)
+	scene._unhandled_input(motion)
+	scene._physics_process(1.0 / 60.0)
+	scene._release()
+	expect(grid.laid.layers() == 2, "one drag makes one fold")
 	expect(grid.laid.direction() > 0.0, "after the fold the sheet is laid toward the machine")
 	# Fold again before the layer reaches the machine end, so the last layer goes to
 	# the front.
@@ -653,6 +661,20 @@ func _toward(scene: Experiment, from: Vector2, meters: float) -> Vector2:
 	var point: Vector2 = scene._hand_point(from)
 	var local := Vector3(0.0, point.y, point.x + meters)
 	return scene._camera.unproject_position(scene._sheet_mesh.to_global(local))
+
+
+## Longest middle-line step of the hanging part over its rest spacing.
+func _hanging_stretch(grid: SagGrid) -> float:
+	var nodes := grid.hanging_nodes()
+	var longest := 0.0
+	for n in range(1, nodes.size()):
+		var i := nodes[n - 1]
+		var j := nodes[n]
+		var ratio := (
+			grid.position[i].distance_to(grid.position[j]) / grid.rest[i].distance_to(grid.rest[j])
+		)
+		longest = maxf(longest, ratio)
+	return longest
 
 
 func _middle_line(grid: SagGrid, arc: float) -> PackedVector3Array:
