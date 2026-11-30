@@ -539,6 +539,17 @@ func _stack_that_cannot_roll(scene: Experiment) -> void:
 	scene._select_sample(1)
 	expect(scene._selected == 1, "a stack that cannot be rolled does not block switching")
 	scene._reset()
+	# A stack that dried too much to grip while it waited cannot go in either.
+	_lay_a_pass(scene, 6)
+	scene._feed_again_button.pressed.emit()
+	for frame in Preview.FEED_AGAIN_FRAMES + 1:
+		scene._physics_process(1.0 / 60.0)
+	expect(scene._sheet_mesh.grid.fed_from_stack, "setup: a second stack is fed again")
+	scene._sheet_mesh.sheet.moisture.fill(RollerModel.GRIP_MOISTURE * 0.5)
+	expect(scene._roller.slipping(), "setup: the rollers slip on the dry stack")
+	scene._select_sample(1)
+	expect(scene._selected == 1, "a stack too dry to grip does not block switching")
+	scene._reset()
 
 
 ## Finish a pass at setting `dial` and wait until the hand has laid the sheet down.

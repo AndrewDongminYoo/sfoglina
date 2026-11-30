@@ -148,13 +148,14 @@ func _select_sample(which: int) -> void:
 
 
 ## A stack fed again waits in the machine until the crank pulls it in; parking it
-## would lay it flat. One that the rollers cannot press even at the thinnest setting
-## does not hold the samples.
+## would lay it flat. One that the rollers cannot press even at the thinnest setting,
+## or that dried too much for them to grip, does not hold the samples.
 func _stack_waits() -> bool:
 	return (
 		_sheet_mesh.grid.fed_from_stack
 		and _roller.fits()
 		and _sheet_mesh.sheet.thicker_than(RollerModel.GAPS[-1])
+		and _roller.mean_moisture() >= RollerModel.GRIP_MOISTURE
 	)
 
 
