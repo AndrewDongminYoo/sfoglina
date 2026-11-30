@@ -24,6 +24,8 @@ const VISIBLE_MARGIN := 0.01
 const ENTRY_PATH: Array[Vector2] = [
 	Vector2(0.0, 0.105), Vector2(0.0, 0.14), Vector2(0.04, 0.145), Vector2(0.2, 0.0)
 ]
+## Sheet-local Z of the front edge of the bench in scenes/sheet_preview.gd.
+const BENCH_FRONT_Z := -0.75
 ## Feed per frame of a crank turned at half its top speed, as in the preview.
 const FEED_PER_FRAME := RollerModel.ROLLER_RADIUS * RollerModel.MAX_CRANK_SPEED * STEP * 0.5
 
@@ -49,6 +51,14 @@ func run(_tree: SceneTree) -> void:
 	_hole_under_the_chain_has_no_mass()
 	_empty_cell_moisture_does_not_set_stiffness()
 	_dough_between_nodes_has_mass()
+	_long_sheet_lays_to_the_front_and_over_the_edge()
+	_hand_support_is_air()
+	_fold_lays_the_next_part_on_top()
+	_laying_keeps_the_sheet_state()
+	_release_lets_the_rest_settle()
+	_release_over_the_edge_has_no_jump()
+	_laid_folds_do_not_break_brittle_dough()
+	_new_pass_forgets_the_stack()
 
 
 func _sheet(thickness: float = THICKNESS) -> SheetModel:
@@ -282,19 +292,32 @@ func _fed_sheet_hangs_and_lands() -> void:
 	print("feed: length=%.3f stretch=%.3f" % [sheet.length(), result[1]])
 	expect(result[1] < 1.05, "feeding stretches the sheet by under 5%% (%.3f)" % result[1])
 	var lowest := INF
-	var back_step := 0.0
 	for row in grid.rows:
-		var p := grid.position[grid.index(row, middle)]
-		lowest = minf(lowest, p.y)
-		if row > 0:
-			back_step = maxf(back_step, grid.position[grid.index(row - 1, middle)].z - p.z)
+		lowest = minf(lowest, grid.position[grid.index(row, middle)].y)
 	expect(lowest >= 0.0, "no node goes below the bench (%.5f)" % lowest)
-	expect(
-		back_step < 1e-5,
-		"going from row 0 to the gap, the sheet never doubles back (%.6f)" % back_step
-	)
+	# Row 0 stays where it first touched the bench, and the sheet is laid from it
+	# toward the front: the laid part runs the other way from the hanging part.
+	expect(grid.laid != null, "the fed sheet is laid on the bench")
+	if grid.laid != null:
+		var forward := 0.0
+		var laid_rows := 0
+		for row in range(1, grid.rows):
+			if grid._arc[row] > grid.laid.tip:
+				break
+			laid_rows += 1
+			forward = maxf(
+				forward,
+				(
+					grid.position[grid.index(row, middle)].z
+					- grid.position[grid.index(row - 1, middle)].z
+				)
+			)
+		expect(
+			laid_rows > 2 and forward <= 1e-6,
+			"from row 0 the laid part runs to the front (%d rows, %.6f)" % [laid_rows, forward]
+		)
 	var lead := grid.position[grid.index(0, middle)]
-	expect(lead.z < -0.02 and lead.y < 0.001, "row 0 lies on the bench in front (%s)" % lead)
+	expect(lead.z < 0.0 and lead.y < 0.001, "row 0 lies on the bench in front (%s)" % lead)
 	# A row still above the gap sits on the entry path.
 	var spacing := sheet.length() / (grid.rows - 1)
 	var row := ceili((fed + 0.02) / spacing)
@@ -310,35 +333,44 @@ func _fed_sheet_hangs_and_lands() -> void:
 	expect(_max_stretch(grid) < 1.05, "after the feed ends the sheet settles unstretched")
 
 
-## The pair experiment 1 compares, hanging from the gap: the sheet at the
-## white-pattern stage is stiffer, so it curves onto the bench over a wider bend
-## and first touches the bench further in front of the gap.
+## The pair experiment 1 compares, hanging from the gap while the pass lays it:
+## the sheet at the white-pattern stage is stiffer and sags less, so its bend from
+## the bench up to the gap is wider.
+##
+## The hand lays the sheet, so the laying geometry sets where it lands, and that
+## point moves by about 2 mm only: less than the node spacing. The check reads the
+## hanging part instead, where it rises past the top of the curl (2 * LAID_CURL),
+## above the stack, the curl and the hand support. The difference comes from the
+## slack law of SagGrid.LAID_SAG, a tuning value; without it the two hangs
+## were within 1 mm there. _drying_sheet_lifts_off_further() checks the solver's
+## bending on its own.
 func _drying_sheet_hangs_stiffer() -> void:
-	var landing := []
+	var height := 2.0 * SagGrid.LAID_CURL
+	var hang := []
 	for seconds in [0.0, WHITE_PATTERN_SECONDS]:
 		var sheet := _sheet()
 		sheet.roll(0.0015)
 		sheet.dry(seconds, false)
 		var grid: SagGrid = _feed(sheet, 0.15, 60)[0]
-		landing.append(_landing_distance(grid))
-	print("landing fresh=%.4f drying=%.4f" % [landing[0], landing[1]])
+		hang.append(_hang_distance(grid, height))
+	print("hang at %.3f m: fresh=%.4f drying=%.4f" % [height, hang[0], hang[1]])
 	expect(
-		landing[1] - landing[0] >= 0.005,
-		(
-			"a sheet at the white-pattern stage lands further out (%.4f vs %.4f)"
-			% [landing[1], landing[0]]
-		)
+		hang[1] - hang[0] >= 0.005,
+		"a sheet at the white-pattern stage hangs further out (%.4f vs %.4f)" % [hang[1], hang[0]]
 	)
 
 
-## Distance in front of the gap where the hanging part first rests on the bench.
-func _landing_distance(grid: SagGrid) -> float:
+## Distance in front of the gap where the hanging part, going up from the bench,
+## first reaches `height`, between the two rows on each side of it.
+func _hang_distance(grid: SagGrid, height: float) -> float:
 	var middle := grid.columns / 2
-	for row in range(grid.rows - 1, -1, -1):
-		var p := grid.position[grid.index(row, middle)]
-		if p.y <= 0.0005 and p.z < ENTRY_PATH[0].x - 1e-4:
-			return ENTRY_PATH[0].x - p.z
-	return INF
+	for row in range(1, grid.rows):
+		var low := grid.position[grid.index(row - 1, middle)]
+		var high := grid.position[grid.index(row, middle)]
+		if low.y < height and high.y >= height:
+			var t := (height - low.y) / (high.y - low.y)
+			return ENTRY_PATH[0].x - lerpf(low.z, high.z, t)
+	return -INF
 
 
 func _path_point(distance: float) -> Vector2:
@@ -511,3 +543,410 @@ func _finite(grid: SagGrid) -> bool:
 		if not point.is_finite():
 			return false
 	return true
+
+
+## A long thin sheet, as at setting 8 (0.6 mm): 0.6 m.
+func _long_sheet() -> SheetModel:
+	var sheet := _sheet()
+	sheet.roll(0.0006)
+	return sheet
+
+
+## Feed `grid` from `from` to `upto` meters, a crank at half speed, and call
+## `on_frame` after each step.
+func _feed_on(
+	grid: SagGrid, from: float, upto: float, on_frame: Callable = func() -> void: pass
+) -> void:
+	var path := PackedVector2Array(ENTRY_PATH)
+	var fed := from
+	while fed < upto:
+		fed = minf(upto, fed + FEED_PER_FRAME)
+		grid.feed(path, fed)
+		grid.step(STEP)
+		on_frame.call()
+
+
+## Feed the whole sheet through, and fold `folds` times, as the hand would: each
+## time 9 cm more is laid since the last fold. Two folds leave the last layer going
+## to the front, so the rest is not stopped at the machine end.
+func _lay_in_zigzag(grid: SagGrid, folds: int) -> void:
+	var path := PackedVector2Array(ENTRY_PATH)
+	var upto := grid.sheet.length() - 0.01
+	var fed := 0.0
+	while fed < upto:
+		fed = minf(upto, fed + FEED_PER_FRAME)
+		grid.feed(path, fed)
+		grid.step(STEP)
+		var laid := grid.laid
+		if laid == null or laid.folds.size() >= folds:
+			continue
+		var last := laid.folds[-1] if not laid.folds.is_empty() else 0.0
+		if laid.tip - last >= 0.09:
+			laid.fold_at_tip()
+
+
+## Bottom-face position (Z, Y) of every middle-line node with arc at or below `arc`.
+func _laid_nodes(grid: SagGrid, arc: float) -> PackedVector2Array:
+	var nodes := PackedVector2Array()
+	var middle := grid.columns / 2
+	for row in grid.rows:
+		if grid._arc[row] > arc:
+			break
+		var p := grid.position[grid.index(row, middle)]
+		nodes.append(Vector2(p.z, p.y))
+	return nodes
+
+
+func _same_nodes(a: PackedVector2Array, b: PackedVector2Array) -> float:
+	var most := 0.0
+	for k in mini(a.size(), b.size()):
+		most = maxf(most, a[k].distance_to(b[k]))
+	return most if a.size() <= b.size() else INF
+
+
+## A sheet long enough to reach the front edge of the bench in the preview while it
+## is laid: 1.8 m at 0.6 mm. The part that hangs from the gap to the tip is about
+## as long as the laid part, and the edge is 0.74 m in front of row 0.
+func _longer_sheet() -> SheetModel:
+	var sheet := SheetModel.create(16, 72, CELL, THICKNESS, 1.0)
+	sheet.roll(0.0006)
+	return sheet
+
+
+## With no fold, a long sheet is laid from row 0 toward the front. At the front edge
+## of the bench in the preview it goes over in a loop that hangs down, while the
+## pass is still running, so the player sees it in time to fold. It does not
+## crumple. Row 0 stays where it first touched the bench.
+func _long_sheet_lays_to_the_front_and_over_the_edge() -> void:
+	var sheet := _longer_sheet()
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	var state := {
+		"row0": Vector2.INF,
+		"moved": 0.0,
+		"stretch": 1.0,
+		"over_at": INF,
+		"below": 0.0,
+		"past": 0.0,
+		"finite": true,
+	}
+	var fed := {"value": 0.0}
+	var watch := func() -> void:
+		fed["value"] += FEED_PER_FRAME
+		if grid.laid == null:
+			return
+		var p := grid.position[grid.index(0, grid.columns / 2)]
+		if not state["row0"].is_finite():
+			state["row0"] = Vector2(p.z, p.y)
+		state["moved"] = maxf(state["moved"], Vector2(p.z, p.y).distance_to(state["row0"]))
+		state["stretch"] = maxf(state["stretch"], _max_stretch(grid))
+		state["finite"] = state["finite"] and _finite(grid)
+		if not grid.feeding or not grid.laid.overhangs():
+			return
+		state["over_at"] = minf(state["over_at"], fed["value"])
+		for q in _laid_nodes(grid, grid.laid.tip):
+			state["below"] = minf(state["below"], q.y)
+			state["past"] = minf(state["past"], q.x - grid.bench_front_z)
+	_feed_on(grid, 0.0, sheet.length() - 0.01, watch)
+	print(
+		(
+			"long sheet: length=%.3f tip=%.3f row0 moved=%.5f stretch=%.3f over at fed=%.3f"
+			% [
+				sheet.length(),
+				grid.laid.tip if grid.laid else -1.0,
+				state["moved"],
+				state["stretch"],
+				state["over_at"],
+			]
+		)
+	)
+	expect(grid.laid != null, "a long sheet is laid on the bench")
+	if grid.laid == null:
+		return
+	expect(grid.laid.direction() < 0.0, "with no fold the sheet is laid toward the front")
+	expect(state["row0"].y < 0.001, "row 0 lies on the bench (%s)" % state["row0"])
+	expect(state["moved"] < 1e-5, "row 0 stays where it landed (%.6f m)" % state["moved"])
+	expect(state["stretch"] < 1.05, "laying stretches under 5%% (%.3f)" % state["stretch"])
+	expect(
+		state["over_at"] < sheet.length() - 0.1,
+		"during the pass the sheet hangs over the front edge (from fed %.3f m)" % state["over_at"]
+	)
+	expect(
+		state["below"] < -0.02, "the overhang hangs below the bench top (%.4f m)" % state["below"]
+	)
+	expect(
+		state["past"] > -0.012,
+		"the overhang stays at the edge, not out in the air (%.4f m)" % state["past"]
+	)
+	expect(state["finite"], "every node stays finite while laid")
+
+
+## The hand that holds the hanging part up is not drawn, so a node that rests on its
+## support line is in the air, not on the bench. The laid stack is a few
+## millimeters, so a free node 1 cm up is above every real floor.
+func _hand_support_is_air() -> void:
+	var sheet := _long_sheet()
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	var state := {"high": 0, "opaque": 0}
+	var watch := func() -> void:
+		if grid.laid == null:
+			return
+		for row in grid.rows:
+			var k := row
+			if k < grid._free_first or grid.chain_height(k) <= 0.01:
+				continue
+			state["high"] += 1
+			if grid.air[grid.index(row, grid.columns / 2)] == 0:
+				state["opaque"] += 1
+	_feed_on(grid, 0.0, sheet.length() - 0.01, watch)
+	expect(state["high"] > 0, "while laid, part of the sheet hangs above the bench")
+	expect(
+		state["opaque"] == 0,
+		(
+			"a node on the hand support is in the air (%d of %d drawn on the bench)"
+			% [state["opaque"], state["high"]]
+		)
+	)
+
+
+## At the end of a pass the rollers let go. The laid part stays as it is, and the
+## part that still hangs falls onto the bench or the stack by the solve, as a
+## sheet that is let go does: no node is put down in one step, and no fold is made
+## that the player did not make.
+func _release_lets_the_rest_settle() -> void:
+	for folded in [false, true]:
+		var label := "folded" if folded else "straight"
+		var sheet := _long_sheet()
+		var grid := SagGrid.new(sheet)
+		grid.bench_front_z = BENCH_FRONT_Z
+		_lay_in_zigzag(grid, 2 if folded else 0)
+		var layers := grid.laid.layers() if grid.laid != null else 0
+		var laid := _laid_nodes(grid, grid.laid.tip if grid.laid != null else 0.0)
+		var before := grid.position.duplicate()
+		grid.release()
+		var jump := 0.0
+		for i in before.size():
+			jump = maxf(jump, before[i].distance_to(grid.position[i]))
+		var worst := 0.0
+		for frame in RELEASE_FRAMES:
+			var previous := grid.position.duplicate()
+			grid.step(STEP)
+			for i in previous.size():
+				worst = maxf(worst, previous[i].distance_to(grid.position[i]))
+		print("release %s: jump=%.4f worst step=%.4f" % [label, jump, worst])
+		expect(jump < 0.001, "%s: release puts no node down at once (%.4f m)" % [label, jump])
+		# No node moves faster in a frame than one that falls from the roller gap.
+		var fall := sqrt(2.0 * 9.81 * ENTRY_PATH[0].y) * STEP
+		expect(worst < fall, "%s: the rest settles with no jump (%.4f m)" % [label, worst])
+		expect(
+			grid.laid != null and grid.laid.layers() == layers,
+			"%s: release makes no fold (%d layers)" % [label, layers]
+		)
+		if grid.laid == null:
+			continue
+		expect(
+			_same_nodes(laid, _laid_nodes(grid, grid.laid.tip)) < 1e-6,
+			"%s: the laid part stays as it is" % label
+		)
+		var lowest := INF
+		for p in grid.position:
+			lowest = minf(lowest, p.y)
+		expect(lowest > -0.001, "%s: the rest lies on the bench (%.4f m)" % [label, lowest])
+
+
+## A long sheet with no fold hangs over the front edge of the bench in a loop when
+## the pass ends. The rest that the hand lays down makes that loop longer, so the
+## loop moves too, but over the frames of the rest, not at once.
+func _release_over_the_edge_has_no_jump() -> void:
+	var sheet := _longer_sheet()
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	_lay_in_zigzag(grid, 0)
+	expect(
+		grid.laid != null and grid.laid.overhangs(), "setup: the sheet hangs over the front edge"
+	)
+	if grid.laid == null:
+		return
+	grid.release()
+	var worst := 0.0
+	var finite := true
+	for frame in RELEASE_FRAMES:
+		var previous := grid.position.duplicate()
+		grid.step(STEP)
+		finite = finite and _finite(grid)
+		for i in previous.size():
+			worst = maxf(worst, previous[i].distance_to(grid.position[i]))
+	print("release over the edge: worst step=%.4f" % worst)
+	var fall := sqrt(2.0 * 9.81 * ENTRY_PATH[0].y) * STEP
+	expect(worst < fall, "the loop over the edge moves with no jump (%.4f m)" % worst)
+	expect(finite, "every node stays finite while the rest is laid down")
+	expect(grid.laid.overhangs(), "the sheet still hangs over the front edge")
+
+
+## A fold at the tip reverses the lay direction. Cranking again lays the next part
+## on top of the last layer, toward the machine. The layers already laid do not
+## move during the pass or while the player drags the hanging part.
+func _fold_lays_the_next_part_on_top() -> void:
+	var sheet := _long_sheet()
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	var fed := 0.0
+	var path := PackedVector2Array(ENTRY_PATH)
+	while grid.laid == null or grid.laid.tip < 0.2:
+		fed += FEED_PER_FRAME
+		grid.feed(path, fed)
+		grid.step(STEP)
+		if fed > sheet.length():
+			break
+	expect(grid.laid != null and grid.laid.tip >= 0.2, "setup: 20 cm is laid")
+	if grid.laid == null:
+		return
+	var first := _laid_nodes(grid, grid.laid.tip)
+	var fold_z := first[-1].x
+	# The player presses the hanging part and drags it back toward the machine.
+	for frame in 30:
+		grid.drag_point = Vector2(-0.05 + frame * 0.002, 0.06)
+		grid.feed(path, fed)
+		grid.step(STEP)
+	var hanging := grid.hanging_nodes()
+	var on_curve := hanging.size() > 0
+	for i in hanging:
+		var p := grid.position[i]
+		on_curve = on_curve and p.y > 0.0
+	expect(on_curve, "the dragged part follows the pointer above the bench")
+	grid.drag_point = Vector2.INF
+	expect(
+		_same_nodes(first, _laid_nodes(grid, grid.laid.tip)) < 1e-6,
+		"dragging the hanging part does not move the laid layer"
+	)
+	var tip := grid.laid.tip
+	expect(grid.laid.fold_at_tip(), "a fold is made at the tip")
+	expect(
+		grid.laid.layers() == 2 and is_equal_approx(grid.laid.folds[0], tip),
+		"the fold is at the tip (%d layers)" % grid.laid.layers()
+	)
+	expect(grid.laid.direction() > 0.0, "after the fold the sheet is laid toward the machine")
+	var moved := {"most": 0.0}
+	var watch := func() -> void:
+		moved["most"] = maxf(moved["most"], _same_nodes(first, _laid_nodes(grid, tip)))
+	_feed_on(grid, fed, fed + 0.15, watch)
+	print("fold: tip before=%.3f after=%.3f moved=%.6f" % [tip, grid.laid.tip, moved["most"]])
+	expect(grid.laid.tip > tip + 0.03, "cranking again lays more of the sheet")
+	expect(moved["most"] < 1e-6, "the first layer does not move during the pass")
+	var second := PackedVector2Array()
+	var middle := grid.columns / 2
+	for row in grid.rows:
+		if grid._arc[row] > tip + 0.005 and grid._arc[row] <= grid.laid.tip:
+			var p := grid.position[grid.index(row, middle)]
+			second.append(Vector2(p.z, p.y))
+	var on_top := second.size() > 2
+	var backward := second.size() > 2
+	for k in second.size():
+		on_top = on_top and second[k].y > first[0].y + 0.0006
+		if k > 0:
+			backward = backward and second[k].x > second[k - 1].x
+	expect(on_top, "the next part lies on top of the first layer")
+	expect(backward and second[0].x > fold_z - 0.006, "the next part runs back from the fold")
+	var row0 := grid.position[grid.index(0, middle)]
+	expect(
+		Vector2(row0.z, row0.y).distance_to(first[0]) < 1e-6 and row0.y < 0.001,
+		"the first-out end stays at the bottom"
+	)
+
+
+## Laying and folding are presentation: the dough state and volume do not change.
+## A pass that ends with a fold keeps its stack. A straight sheet is taken by the
+## edge lift where it lies, with no jump.
+func _laying_keeps_the_sheet_state() -> void:
+	for folded in [false, true]:
+		var sheet := _long_sheet()
+		sheet.moisture.fill(0.6)
+		var thickness := sheet.thickness.duplicate()
+		var moisture := sheet.moisture.duplicate()
+		var volume := sheet.volume()
+		var grid := SagGrid.new(sheet)
+		grid.bench_front_z = BENCH_FRONT_Z
+		_lay_in_zigzag(grid, 2 if folded else 0)
+		grid.release()
+		for frame in RELEASE_FRAMES:
+			grid.step(STEP)
+		var label := "folded" if folded else "straight"
+		expect(sheet.thickness == thickness, "%s: laying keeps the thickness" % label)
+		expect(sheet.moisture == moisture, "%s: laying keeps the moisture" % label)
+		# is_equal_approx() takes 1e-5 as its least tolerance, more than the volume.
+		var change := absf(sheet.volume() - volume) / volume
+		expect(change < 1e-6, "%s: laying keeps the volume (%.7f)" % [label, change])
+		var highest := 0.0
+		for row in grid.rows:
+			highest = maxf(highest, grid.position[grid.index(row, grid.columns / 2)].y)
+		expect(highest < 0.008, "%s: the sheet lies on the bench (%.4f m)" % [label, highest])
+		var row0 := grid.position[grid.index(0, grid.columns / 2)]
+		var edge := grid.nearest_edge(Vector2(row0.x, row0.z), SagGrid.GRAB_REACH)
+		if folded:
+			expect(grid.laid != null, "folded: the stack stays after the pass")
+			expect(not grid.can_hold_edge, "folded: the edge lift leaves a stack alone")
+			continue
+		expect(grid.can_hold_edge, "straight: the edge lift takes a straight laid sheet")
+		expect(edge == SagGrid.Edge.FIRST_ROW, "straight: a press on row 0 takes that edge")
+		var before := grid.position.duplicate()
+		grid.hold_edge(SagGrid.Edge.FIRST_ROW)
+		grid.step(STEP)
+		var jump := 0.0
+		for i in before.size():
+			jump = maxf(jump, before[i].distance_to(grid.position[i]))
+		expect(jump < 0.005, "straight: taking the edge moves no node far (%.4f m)" % jump)
+		grid.lift_edge(grid.max_lift(), RAMP_FRAMES + HOLD_FRAMES, STEP)
+		expect(_max_stretch(grid) < 1.02, "straight: the laid sheet lifts like a strip")
+
+
+## A fold of a stack is laid, not bent by the solve: brittle dough does not break
+## at a fold or under the laid layers. Moisture is below
+## SheetModel.BRITTLE_MOISTURE, so a bend the solve made there would break it. The
+## part that hangs may break, as before.
+func _laid_folds_do_not_break_brittle_dough() -> void:
+	var sheet := _long_sheet()
+	sheet.moisture.fill(SheetModel.BRITTLE_MOISTURE - 0.05)
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	var path := PackedVector2Array(ENTRY_PATH)
+	var fed := 0.0
+	var laid_breaks := 0
+	while fed < sheet.length() - 0.01:
+		fed = minf(sheet.length() - 0.01, fed + FEED_PER_FRAME)
+		grid.feed(path, fed)
+		var before := sheet.broken.duplicate()
+		grid.step(STEP)
+		var laid := grid.laid
+		if laid == null:
+			continue
+		for k in grid.chain_count():
+			if not grid._is_laid(k):
+				break
+			var cell := grid._cell_at(grid._middle_node(k))
+			if sheet.broken[cell] == 1 and before[cell] == 0:
+				laid_breaks += 1
+		var last := laid.folds[-1] if not laid.folds.is_empty() else 0.0
+		if laid.folds.size() < 2 and laid.tip - last >= 0.09:
+			laid.fold_at_tip()
+	expect(grid.laid.layers() == 3, "setup: three layers (%d)" % grid.laid.layers())
+	expect(laid_breaks == 0, "brittle dough does not break where it is laid (%d)" % laid_breaks)
+
+
+## A new pass starts from row 0 at the gap and forgets the stack of the last one.
+func _new_pass_forgets_the_stack() -> void:
+	var sheet := _long_sheet()
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = BENCH_FRONT_Z
+	_feed_on(grid, 0.0, 0.35)
+	grid.laid.fold_at_tip()
+	_feed_on(grid, 0.35, sheet.length() - 0.01)
+	grid.release()
+	expect(grid.laid != null and grid.laid.layers() >= 2, "setup: a folded stack")
+	grid.feed(PackedVector2Array(ENTRY_PATH), 0.0)
+	var row0 := grid.position[grid.index(0, grid.columns / 2)]
+	expect(grid.laid == null, "a new pass forgets the stack")
+	expect(
+		Vector2(row0.z, row0.y).distance_to(ENTRY_PATH[0]) < 1e-4,
+		"row 0 goes in first, at the gap (%s)" % row0
+	)

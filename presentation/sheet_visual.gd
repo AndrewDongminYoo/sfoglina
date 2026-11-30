@@ -11,6 +11,15 @@ extends RefCounted
 ##
 ## UV maps the sheet to the state image. UV2.x is 1 on the edge walls and 0 on the
 ## top and bottom faces. UV2.y is the height fraction on a wall (0 bottom, 1 top).
+## COLOR.a is the opacity: a thin sheet in the air (hanging or lifted) lets what
+## is behind it show through.
+
+## Opacity of a sheet in the air: 1 down to SEE_THROUGH_FROM thick, falling to
+## 1 - MAX_SEE_THROUGH at SEE_THROUGH_FULL and below. Tuning values, not
+## measurements.
+const SEE_THROUGH_FROM := 0.0012
+const SEE_THROUGH_FULL := 0.0004
+const MAX_SEE_THROUGH := 0.55
 
 ## Neighbors an empty cell takes its state from, nearest first.
 const _NEIGHBORS: Array[Vector2i] = [
@@ -68,6 +77,7 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 		"normals": PackedVector3Array(),
 		"uvs": PackedVector2Array(),
 		"uv2s": PackedVector2Array(),
+		"colors": PackedColorArray(),
 	}
 	var count := grid.position.size()
 	var bottom := grid.position
@@ -79,12 +89,17 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	uv.resize(count)
 	var filled := _filled_quads(grid)
 	var height := _node_heights(grid, filled)
+	var tint := PackedColorArray()
+	tint.resize(count)
 	for row in grid.rows:
 		for column in grid.columns:
 			var i := grid.index(row, column)
-			up[i] = _surface_normal(grid, row, column)
+			var in_air := grid.air.size() == count and grid.air[i] == 1
+			up[i] = thickness_up(grid, row, column, in_air)
 			top[i] = bottom[i] + up[i] * height[i]
 			uv[i] = grid.uv_at(i)
+			tint[i] = Color(1.0, 1.0, 1.0, opacity(height[i]) if in_air else 1.0)
+	out["tint"] = tint
 
 	var stride := grid.columns + 1
 	for row in grid.rows - 1:
@@ -105,6 +120,7 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 					[up[corners[0]], up[corners[1]], up[corners[2]]],
 					[uv[corners[0]], uv[corners[1]], uv[corners[2]]],
 					[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					[tint[corners[0]], tint[corners[1]], tint[corners[2]]],
 					facing
 				)
 				_add_triangle(
@@ -113,6 +129,7 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 					[-up[corners[0]], -up[corners[1]], -up[corners[2]]],
 					[uv[corners[0]], uv[corners[1]], uv[corners[2]]],
 					[Vector2.ZERO, Vector2.ZERO, Vector2.ZERO],
+					[tint[corners[0]], tint[corners[1]], tint[corners[2]]],
 					-facing
 				)
 
@@ -142,7 +159,16 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	arrays[Mesh.ARRAY_NORMAL] = out["normals"]
 	arrays[Mesh.ARRAY_TEX_UV] = out["uvs"]
 	arrays[Mesh.ARRAY_TEX_UV2] = out["uv2s"]
+	arrays[Mesh.ARRAY_COLOR] = out["colors"]
 	return arrays
+
+
+## Opacity of a sheet of `thickness` in the air.
+static func opacity(thickness: float) -> float:
+	var thin := clampf(
+		(SEE_THROUGH_FROM - thickness) / (SEE_THROUGH_FROM - SEE_THROUGH_FULL), 0.0, 1.0
+	)
+	return 1.0 - MAX_SEE_THROUGH * thin
 
 
 ## One flag per grid quad: 1 when a cell the quad covers has dough, so dough in
@@ -272,6 +298,20 @@ static func corner_height(sheet: SheetModel, row: int, column: int) -> float:
 
 
 ## Upward normal of the bent bottom surface at a node, from its neighbors.
+## The way the thickness of the sheet goes from grid node (row, column), whose
+## position is the bottom face. It is the same in the air as on the bench.
+static func thickness_up(grid: SagGrid, row: int, column: int, in_air: bool) -> Vector3:
+	var up := _surface_normal(grid, row, column)
+	# A plain sheet laid from row 0 toward -Z has its rows the other way round.
+	if grid.rows_reversed:
+		up = -up
+	# So does a layer of a stack laid back over the one under it; on the bench or
+	# the stack its thickness still goes up.
+	if not in_air and up.y < 0.0:
+		up = -up
+	return up
+
+
 static func _surface_normal(grid: SagGrid, row: int, column: int) -> Vector3:
 	var p := grid.position
 	var across := (
@@ -309,9 +349,12 @@ static func _add_wall(
 	face = face.normalized()
 	var low := Vector2(1.0, 0.0)
 	var high := Vector2(1.0, 1.0)
+	var tint: PackedColorArray = out["tint"]
+	var ca := tint[ia]
+	var cb := tint[ib]
 	for triangle in [
-		[[bottom[ia], uv[ia], low], [bottom[ib], uv[ib], low], [top[ia], uv[ia], high]],
-		[[bottom[ib], uv[ib], low], [top[ib], uv[ib], high], [top[ia], uv[ia], high]],
+		[[bottom[ia], uv[ia], low, ca], [bottom[ib], uv[ib], low, cb], [top[ia], uv[ia], high, ca]],
+		[[bottom[ib], uv[ib], low, cb], [top[ib], uv[ib], high, cb], [top[ia], uv[ia], high, ca]],
 	]:
 		_add_triangle(
 			out,
@@ -319,6 +362,7 @@ static func _add_wall(
 			[face, face, face],
 			[triangle[0][1], triangle[1][1], triangle[2][1]],
 			[triangle[0][2], triangle[1][2], triangle[2][2]],
+			[triangle[0][3], triangle[1][3], triangle[2][3]],
 			face
 		)
 
@@ -326,7 +370,13 @@ static func _add_wall(
 ## Godot draws clockwise triangles as front faces. This orders each triangle so that
 ## its front faces `facing`, so no caller has to get the winding right by hand.
 static func _add_triangle(
-	out: Dictionary, points: Array, normals: Array, uvs: Array, uv2s: Array, facing: Vector3
+	out: Dictionary,
+	points: Array,
+	normals: Array,
+	uvs: Array,
+	uv2s: Array,
+	colors: Array,
+	facing: Vector3
 ) -> void:
 	var order := [0, 1, 2]
 	var a: Vector3 = points[0]
@@ -335,6 +385,7 @@ static func _add_triangle(
 	if (c - a).cross(b - a).dot(facing) < 0.0:
 		order = [0, 2, 1]
 	for k in order:
+		out["colors"].append(colors[k])
 		out["vertices"].append(points[k])
 		out["normals"].append(normals[k])
 		out["uvs"].append(uvs[k])
