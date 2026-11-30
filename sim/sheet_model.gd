@@ -209,6 +209,17 @@ func thickest() -> float:
 	return result
 
 
+## Mean over the cells with dough; empty cells have no moisture. 1.0 with no dough.
+func mean_moisture() -> float:
+	var total := 0.0
+	var count := 0
+	for i in moisture.size():
+		if present[i] == 1:
+			total += moisture[i]
+			count += 1
+	return total / count if count > 0 else 1.0
+
+
 ## A pass through the roller at `gap`, starting at row 0. Cells thicker than the
 ## gap come out at the gap thickness, and the sheet gets longer so that the volume
 ## stays the same. Width does not change.

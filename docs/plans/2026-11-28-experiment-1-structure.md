@@ -162,3 +162,14 @@ The dough now has a kneading state, as designed in `docs/specs/2026-11-29-dough-
 - A pressed cell springs back by 2% times its kneading, so a kneaded sheet comes out slightly thicker than the gap and shorter, with its volume kept. A cell is pressed only when it is thicker than the gap by more than this margin, so a row already through is not pressed again, and the crank still spins idle when nothing is thick enough to press.
 - The shader shows low kneading as white and yellow blotches, flour specks, and a lumpy surface that fade to none at full kneading. Sag and crank load do not read kneading.
 - The two samples start equally unkneaded, so the comparison of fresh and drying dough does not change.
+
+## Correction (2026-11-30, dough on the table)
+
+The sheet that comes out of the machine is now laid on the bench, as designed in `docs/specs/2026-11-30-dough-on-the-table-design.md` and planned in `docs/plans/2026-11-30-dough-on-the-table.md`.
+
+- Row 0 stays where it first touches the bench, and the sheet is laid from it toward the front. The laid part is placed on a path (`LaidPath`) and is not solved; only the part between the tip and the roller exit is one chain. The free hand is a support line under that part.
+- The player folds by stopping the crank and dragging the hanging part back toward the machine. The lay direction then reverses, and the next part lies on top. With no fold, the end of a long sheet hangs over the front edge of the bench in a loop.
+- At the end of a pass the hand lays the rest down in the same direction, with no fold. A sheet laid straight is taken by the edge lift where it lies. A stack is not lifted by an edge. "Feed again" turns a stack over the machine as it is and feeds row 0 first; the layers under the top one stay behind the machine until the crank pulls them in, and the next pass lays the sheet anew.
+- A thin sheet in the air is translucent, so the bench or the machine shows through it.
+- While a sheet is laid, where it lands is set mostly by the tip of the laid part, not by stiffness. The drying sample keeps less slack in the part that hangs (`LAID_SAG` falls with the cube root of its stiffening, a tuning value), so it hangs in a wider bend: in the test case it passes 1.6 cm above the bench 16 mm in front of the gap, against 8 mm for the fresh sample. The samples still differ in the edge lift between passes and in crank load.
+- Switching samples keeps a laid sheet: a selected sample that a pass laid on the bench, straight or in a stack, waits in front of the machine until "feed again".

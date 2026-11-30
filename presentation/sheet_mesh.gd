@@ -10,6 +10,8 @@ const DOUGH_SHADER := preload("res://presentation/dough.gdshader")
 
 var sheet: SheetModel
 var grid: SagGrid
+## Local Z of the front edge of the bench, handed to each new grid.
+var bench_front_z := -INF
 var _texture: ImageTexture
 var _material := ShaderMaterial.new()
 
@@ -24,6 +26,7 @@ func _init() -> void:
 func set_sheet(value: SheetModel) -> void:
 	sheet = value
 	grid = SagGrid.new(sheet)
+	grid.bench_front_z = bench_front_z
 	rebuild()
 
 

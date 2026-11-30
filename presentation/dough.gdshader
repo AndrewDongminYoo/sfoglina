@@ -1,9 +1,15 @@
 shader_type spatial;
+// The laid sheet overlaps itself in one mesh, so the translucent pass still
+// writes depth and the layers hide each other. Writing ALPHA alone stops the
+// sheet from casting shadows; the alpha depth prepass keeps them.
+render_mode depth_draw_always, depth_prepass_alpha;
 
 // Fresh pasta dough. The state texture comes from SheetVisual.build_state_image:
 // R is moisture (1 fresh, 0 dry), G is 1 where a fold did not bond, B is 1 where
 // brittle dough broke, A is kneading (0 as hand kneading left it, 1 fully kneaded).
 // No source_color hint on the state: its values are data, not colors.
+// COLOR.a is the opacity from SheetVisual: below 1 where a thin sheet is in the
+// air, so the bench or the machine behind it shows through.
 uniform sampler2D state : filter_linear, repeat_disable;
 uniform float white_pattern_moisture = 0.8;
 // Egg dough yellow.
@@ -142,4 +148,5 @@ void fragment() {
 	ALBEDO = color;
 	ROUGHNESS = roughness;
 	SPECULAR = 0.35;
+	ALPHA = COLOR.a;
 }

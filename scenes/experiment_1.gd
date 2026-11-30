@@ -8,6 +8,8 @@ const PARKED_X := -0.18
 
 var _samples: Array[SheetMesh] = []
 var _remaining_frames: Array[int] = [0, 0]
+## Per sample, true while the sheet is out of the machine on the bench.
+var _out: Array[bool] = [false, false]
 var _selected := 0
 var _selection_buttons: Array[Button] = []
 var _fold_button := Button.new()
@@ -20,6 +22,7 @@ func _build_world() -> void:
 	super._build_world()
 	_samples.append(_sheet_mesh)
 	var second := SheetMesh.new()
+	second.bench_front_z = BENCH_FRONT_Z
 	add_child(second)
 	_samples.append(second)
 	_place_sheet_mesh(second, PARKED_X)
@@ -43,7 +46,8 @@ func _build_panel() -> void:
 	var hint := Label.new()
 	hint.text = (
 		"손잡이를 시계 방향으로 돌려 반죽을 롤러에 통과시키세요."
-		+ "\n나온 반죽은 가장자리를 위로 끌어 들어 볼 수 있습니다."
+		+ "\n길게 나오는 반죽은 손잡이를 멈추고, 늘어진 부분을 반대쪽으로 끌어 접어 놓습니다."
+		+ "\n곧게 놓인 반죽은 가장자리를 위로 끌어 들어 볼 수 있습니다."
 		+ "\n다이얼은 양방향으로 돌립니다."
 	)
 	panel.add_child(hint)
@@ -83,6 +87,7 @@ func _reset() -> void:
 	_settle_frames_left = 0
 	_feed_frames_left = 0
 	_remaining_frames = [0, 0]
+	_out = [false, false]
 	_clock_running = false
 	_clock_elapsed = 0.0
 	_clock_button.set_pressed_no_signal(false)
@@ -103,35 +108,60 @@ func _set_clock(enabled: bool) -> void:
 	_clock_running = enabled
 
 
-## The selected sheet goes into the top of the machine. The other one is parked on
-## the bench: a sheet that waited in the machine is laid flat, and a sheet that
-## came out keeps its shape and settles over the next frames, without blocking
-## input.
+## The selected sheet goes into the top of the machine; a sheet that was out on the
+## bench when it was parked (laid by a pass, straight or in a stack, lifted, or
+## shaped) waits as it is in front of the machine for "feed again". The other one is
+## parked on the bench: a sheet that waited in the machine is laid flat, and a
+## sheet that came out keeps its shape and settles over the next frames, without
+## blocking input.
 func _select_sample(which: int) -> void:
 	if which == _selected:
 		return
 	if _roller.in_pass() or _holding or _cranking or _dialing or _feed_frames_left > 0:
 		return
+	if _stack_waits():
+		return
 	var parked := _samples[_selected]
+	_out[_selected] = not _roller.loaded
 	if parked.grid.feeding:
 		_lay_flat(parked)
 		_remaining_frames[_selected] = 0
 	else:
 		_remaining_frames[_selected] = maxi(0, _settle_frames_left)
 	_settle_frames_left = 0
+	var settling := _remaining_frames[which]
 	_remaining_frames[which] = 0
 	_selected = which
 	_sheet_mesh = _samples[which]
 	# The machine keeps its dial setting when another sheet is placed in it.
 	_roller.sheet = _sheet_mesh.sheet
-	_roller.feed_again()
-	_insert(_sheet_mesh)
+	# A sheet that was out stays on the bench in front of the machine as it is, and
+	# goes on settling; "feed again" carries it in. Inserting it at once would
+	# forget the stack. An edge lift forgets `laid`, so the grid cannot tell.
+	if _out[which]:
+		_roller.take_out()
+		_settle_frames_left = settling
+	else:
+		_roller.feed_again()
+		_insert(_sheet_mesh)
 	_place_sheet()
+
+
+## A stack fed again waits in the machine until the crank pulls it in; parking it
+## would lay it flat. One that the rollers cannot press even at the thinnest setting,
+## or that dried too much for them to grip, does not hold the samples.
+func _stack_waits() -> bool:
+	return (
+		_sheet_mesh.grid.fed_from_stack
+		and _roller.fits()
+		and _sheet_mesh.sheet.thicker_than(RollerModel.GAPS[-1])
+		and _roller.mean_moisture() >= RollerModel.GRIP_MOISTURE
+	)
 
 
 func _place_sheet() -> void:
 	super._place_sheet()
-	var busy := _roller.in_pass() or _holding or _feed_frames_left > 0
+	var busy := _roller.in_pass() or _holding or _feed_frames_left > 0 or _stack_waits()
 	for i in 2:
 		_place_sheet_mesh(_samples[i], MACHINE_X if i == _selected else PARKED_X)
 		_selection_buttons[i].set_pressed_no_signal(i == _selected)

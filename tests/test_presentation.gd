@@ -13,6 +13,8 @@ func run(_tree: SceneTree) -> void:
 	_walls_are_marked_and_reach_the_top()
 	_folded_sheet_marks_laminated_cells()
 	_empty_cells_are_not_drawn()
+	_thin_sheet_in_the_air_shows_through()
+	_reversed_sheet_lifted_keeps_its_thickness_up()
 
 
 func _sheet() -> SheetModel:
@@ -171,3 +173,66 @@ func _empty_cells_are_not_drawn() -> void:
 			% [band_high - band_low, THICKNESS]
 		)
 	)
+
+
+## A thin sheet lets what is behind it show through where it is in the air, and
+## only there: the same sheet lying on the bench, and a thick sheet lifted, stay
+## opaque.
+func _thin_sheet_in_the_air_shows_through() -> void:
+	for case in [["thin", 0.0006], ["thick", THICKNESS]]:
+		var grid := SagGrid.new(SheetModel.create(16, 24, CELL, case[1], 1.0))
+		var flat := _lowest_opacity(SheetVisual.build_mesh_arrays(grid))
+		expect(flat == 1.0, "%s sheet on the bench is opaque (%.2f)" % [case[0], flat])
+		grid.lift_edge(0.03, 120)
+		var lifted := _lowest_opacity(SheetVisual.build_mesh_arrays(grid))
+		if case[0] == "thin":
+			expect(lifted < 0.8, "a lifted thin sheet shows the bench through (%.2f)" % lifted)
+		else:
+			expect(lifted == 1.0, "a lifted thick sheet is opaque (%.2f)" % lifted)
+	expect(
+		SheetVisual.opacity(0.0005) < SheetVisual.opacity(0.0008),
+		"a thinner sheet shows more through"
+	)
+
+
+func _lowest_opacity(arrays: Array) -> float:
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var lowest := 1.0
+	for color in colors:
+		lowest = minf(lowest, color.a)
+	return lowest if not colors.is_empty() else -1.0
+
+
+## A straight sheet laid at the end of a pass has its rows reversed (row 0 at the
+## machine end). Lifted by row 0, its thickness goes up from the bottom face in the
+## air as on the bench, as for the same sheet laid flat the usual way.
+func _reversed_sheet_lifted_keeps_its_thickness_up() -> void:
+	var path := PackedVector2Array(
+		[Vector2(0.0, 0.105), Vector2(0.0, 0.14), Vector2(0.04, 0.145), Vector2(0.2, 0.0)]
+	)
+	var sheet := SheetModel.create(16, 24, CELL, THICKNESS, 1.0)
+	sheet.roll(0.0006)
+	var grid := SagGrid.new(sheet)
+	grid.bench_front_z = -0.75
+	# A crank at half its top speed, as in the preview.
+	var per_frame := RollerModel.ROLLER_RADIUS * RollerModel.MAX_CRANK_SPEED * 0.5 / 60.0
+	var fed := 0.0
+	while fed < sheet.length() - 0.01:
+		fed = minf(sheet.length() - 0.01, fed + per_frame)
+		grid.feed(path, fed)
+		grid.step(1.0 / 60.0)
+	grid.release()
+	for frame in 90:
+		grid.step(1.0 / 60.0)
+	grid.lift_edge(grid.max_lift(), 240)
+	expect(grid.rows_reversed, "setup: the laid sheet has its rows reversed")
+	var in_air := 0
+	var down := 0
+	for row in grid.rows:
+		for column in grid.columns:
+			if grid.air[grid.index(row, column)] == 1:
+				in_air += 1
+				if SheetVisual.thickness_up(grid, row, column, true).y < 0.0:
+					down += 1
+	expect(in_air > 0, "setup: part of the sheet is in the air (%d nodes)" % in_air)
+	expect(down == 0, "in the air the thickness goes up (%d of %d nodes down)" % [down, in_air])
