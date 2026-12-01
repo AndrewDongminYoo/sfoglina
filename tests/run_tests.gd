@@ -10,6 +10,7 @@ const SUITES := {
 	"presentation": "res://tests/test_presentation.gd",
 	"roller": "res://tests/test_roller.gd",
 	"sag": "res://tests/test_sag.gd",
+	"sale": "res://tests/test_sale.gd",
 	"sim": "res://tests/test_sim.gd",
 }
 

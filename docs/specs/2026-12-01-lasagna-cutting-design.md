@@ -103,3 +103,10 @@ This is how the user made pasta for sale. It is a reference, not a spec to copy:
 - Each new test fails once against the code without the change before it is trusted.
 - `scripts/capture.sh` frames, read by eye: a sheet laid out at the cutting place, the ruler in place, the sheet after a cut across, after a cut along, and the lasagna pieces with the scraps.
 - The user plays the result.
+
+## 2026-12-02 correction: centimeter ruler
+
+The user requested a visible measuring ruler while approving the first-sale design.
+The earlier no-marks rule is superseded for centimeter graduations and numbers; automatic target cut guides remain excluded.
+The sale scene also places a 30 cm ruler beside the selected piece.
+See [the sale design](2026-12-01-anonymous-bag-sale-design.md) for the approved size criteria.

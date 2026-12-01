@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 Sfoglina is a Godot 4.7.2 game about making fresh pasta by hand.
-The product brief is `PRODUCT.md`. The current work is experiment 1, planned in `docs/plans/2026-11-28-experiment-1-structure.md`.
+The product brief is `PRODUCT.md`.
+The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
 
 ## Commands
 
@@ -13,6 +14,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sale
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh cutting
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
@@ -26,9 +28,21 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
 `build_assets.sh` rebuilds `assets/pasta_machine.glb` from `tools/blender/pasta_machine.py` with the Blender version in `.blender-version`. The `.glb` is committed so that CI does not need Blender; change the script and rebuild, and do not edit the `.glb`.
 
+## Play the first sale
+
+Run the project with F5, or run `scenes/play.tscn` directly.
+The scene shares the machine and cutting controls with experiment 1 through `scenes/workbench.gd`.
+Roll, fold, lay out, and cut the sheet when needed; with the knife put down, click a piece to select it.
+A 30 cm ruler appears beside the selected piece, and the cutting ruler also has centimeter markings.
+Use 선택한 면 봉투에 담기 to package the selected sheet and 손님에게 건네기 to complete the sale once.
+A refused piece remains on the bench with a reason; remaining pieces stay available after a sale.
+The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
+처음부터 resets both the workbench and the sale.
+Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.
+
 ## Play experiment 1
 
-Run the project (F6 for `scenes/experiment_1.tscn`, or F5 for the main scene).
+Run `scenes/experiment_1.tscn` directly with F6.
 The pasta machine is clamped at the right edge of the bench, and the crank turns in the air beside it.
 Use the A/B buttons to put either sheet into the top of the machine; the other rests on the left.
 A sheet that a pass laid on the bench, straight or in a stack, stays as it is when switched: it waits in front of the machine until 다시 넣기.
@@ -46,7 +60,7 @@ Use 90° 돌리기 to turn a sheet that is out on the bench, so its length becom
 Use 펼치기 when the rolling is done: the sheet that is out on the bench, also a zigzag stack, moves to the cutting place beside the machine and lies straight at its full length. It does not go back into the machine.
 A sheet folded with 반으로 접기 or 세 겹 접기 is several layers and is laid out only after a pass presses it.
 The second sample is laid out beside the first one's pieces. The knife works while the selected sample is at the cutting place.
-Take the knife with 칼, then press on the bench, drag, and let go: a plain ruler lies from the press toward the pointer, snapped across or along the sheet, and the knife cuts the piece under it from edge to edge. A cut along snaps to the 5 mm cell boundary, and the ruler is drawn there. The pieces stay where they were cut; a thin gap shows the cut. With the knife taken, the knife follows the pointer over the bench.
+Take the knife with 칼, then press on the bench, drag, and let go: a centimeter ruler lies from the press toward the pointer, snapped across or along the sheet, and the knife cuts the piece under it from edge to edge. A cut along snaps to the 5 mm cell boundary, and the ruler is drawn there. The pieces stay where they were cut; a thin gap shows the cut. With the knife taken, the knife follows the pointer over the bench.
 Without the knife, drag a piece off the bench to throw it away.
 Reset restores both samples.
 Finish a pass before switching sheets, folding, or turning; a stack fed again stays in the machine until it is cranked through, and 다시 넣기 waits until the hand has laid the rest down.

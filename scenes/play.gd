@@ -1,0 +1,175 @@
+extends "res://scenes/workbench.gd"
+
+const Counter := preload("res://presentation/sale_counter.gd")
+const REASONS := {
+	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
+	"empty": "포장할 면을 골라 주세요.",
+	"layers": "반죽의 층이 붙지 않았어요.",
+	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
+	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
+	"size": "24~25 × 5.5~8 cm 정도의 면이 필요해요.",
+	"thickness": "두께가 1 mm보다 얇아야 해요.",
+}
+
+var _sale := SaleModel.new()
+var _pack_button := Button.new()
+var _deliver_button := Button.new()
+var _fold_button := Button.new()
+var _result := Label.new()
+var _order := Label.new()
+var _selection := Label.new()
+var _counter := Counter.new()
+var _measure := MeasuringRuler.new()
+
+
+func _build_world() -> void:
+	super._build_world()
+	_measure.set_length(0.30)
+	_measure.hide()
+	add_child(_measure)
+
+
+func _build_panel() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var controls := VBoxContainer.new()
+	controls.position = Vector2(20, 20)
+	controls.custom_minimum_size.x = 280
+	layer.add_child(controls)
+	var title := Label.new()
+	title.text = "생면 공방"
+	title.add_theme_font_size_override("font_size", 24)
+	controls.add_child(title)
+	controls.add_child(_roller_label)
+	for entry in [
+		[_fold_button, "반으로 접기", _fold],
+		[_letter_fold_button, "세 겹 접기", _letter_fold],
+		[_turn_button, "90° 돌리기", _turn],
+		[_feed_again_button, "다시 넣기", _feed_again],
+	]:
+		var button: Button = entry[0]
+		button.text = entry[1]
+		button.pressed.connect(entry[2])
+		controls.add_child(button)
+	_connect_cutting_controls()
+	_lay_out_button.text = "펼치기"
+	controls.add_child(_lay_out_button)
+	_knife_button.text = "칼"
+	controls.add_child(_knife_button)
+	var hint := Label.new()
+	hint.text = "칼: 끌었다 놓아 자르기\n맨손: 눌러 선택 · 작업대 밖으로 끌어 버리기\n선택한 면 옆에 30 cm 자가 놓입니다."
+	hint.add_theme_font_size_override("font_size", 14)
+	controls.add_child(hint)
+	controls.add_child(_selection)
+	_pack_button.text = "선택한 면 봉투에 담기"
+	_pack_button.pressed.connect(_pack_selected)
+	controls.add_child(_pack_button)
+	_result.custom_minimum_size.x = 280
+	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	controls.add_child(_result)
+	var reset := Button.new()
+	reset.text = "처음부터"
+	reset.pressed.connect(_reset)
+	controls.add_child(reset)
+	var customer := VBoxContainer.new()
+	customer.position = Vector2(970, 420)
+	customer.custom_minimum_size.x = 290
+	layer.add_child(customer)
+	customer.add_child(_counter)
+	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_order.custom_minimum_size.x = 290
+	customer.add_child(_order)
+	_deliver_button.text = "손님에게 건네기"
+	_deliver_button.pressed.connect(_deliver)
+	customer.add_child(_deliver_button)
+
+
+func _reset() -> void:
+	_sale.reset()
+	_result.text = ""
+	_release()
+	_dialing = false
+	_settle_frames_left = 0
+	super._reset()
+	_refresh_sale()
+
+
+func _place_sheet() -> void:
+	super._place_sheet()
+	_fold_button.disabled = (
+		_roller.in_pass() or _holding or _feed_frames_left > 0 or _is_laid_out()
+	)
+	_refresh_sale()
+
+
+func _pack_selected() -> bool:
+	var piece := _cutting.selected
+	if (
+		_sale.bag != null
+		or _sale.sales != 0
+		or _cutting.busy()
+		or _cutting.moving()
+		or not is_instance_valid(piece)
+		or _knife_button.button_pressed
+	):
+		return false
+	var assessment := SaleModel.assess(piece.sheet)
+	if not assessment.accepted:
+		var reason: String = assessment.quality if assessment.quality != "" else assessment.order
+		_result.text = REASONS[reason]
+		return false
+	if not _cutting.take_piece(piece):
+		return false
+	if not _sale.pack(piece.sheet):
+		_cutting.add_child(piece)
+		_cutting.pieces.append(piece)
+		_cutting.selected = piece
+		return false
+	piece.queue_free()
+	_result.text = "면 한 장을 봉투에 담았어요."
+	_refresh_sale()
+	return true
+
+
+func _deliver() -> bool:
+	if not _sale.deliver():
+		return false
+	_result.text = "판매를 마쳤어요.\n남은 반죽은 자유롭게 잘라 보세요."
+	_refresh_sale()
+	return true
+
+
+func _refresh_sale() -> void:
+	var piece := _cutting.selected
+	var selected := is_instance_valid(piece) and _cutting.pieces.has(piece)
+	_pack_button.disabled = (
+		not selected
+		or _cutting.busy()
+		or _cutting.moving()
+		or _knife_button.button_pressed
+		or _sale.bag != null
+		or _sale.sales != 0
+	)
+	_deliver_button.disabled = _sale.bag == null or _sale.sales != 0
+	_selection.text = "선택한 면" if selected else "선택한 면 없음"
+	_measure.visible = selected and not _cutting.busy() and not _cutting.moving()
+	if _measure.visible:
+		var frame := piece.global_transform.orthonormalized()
+		var bounds := SaleModel.footprint(piece.sheet)
+		var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
+		_measure.transform = frame
+		_measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
+		# Keep the ruler outside the whole group, so it cannot hide an adjacent strip.
+		var left := INF
+		for other in _cutting.pieces:
+			left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
+		_measure.position.x = left - 0.02
+
+	_counter.packed = _sale.bag != null
+	_counter.sold = _sale.sales != 0
+	_counter.queue_redraw()
+	_order.text = (
+		"고마워요! 집에서 맛있게 구워 먹을게요."
+		if _sale.sales != 0
+		else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
+	)

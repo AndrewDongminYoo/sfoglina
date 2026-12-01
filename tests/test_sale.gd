@@ -1,0 +1,226 @@
+extends "res://tests/harness.gd"
+
+const Actions := preload("res://tests/workbench_actions.gd")
+const Play := preload("res://scenes/play.gd")
+
+
+func run(tree: SceneTree) -> void:
+	tree.root.size = Vector2i(1280, 720)
+	_dimensions()
+	_quality()
+	_sale_once()
+	await _piece_transfer(tree)
+	_ruler_scale()
+	await _play_sale(tree)
+	await _rolled_sheet_sale(tree)
+	await _review_cases(tree)
+
+
+func _sheet(width: float = 0.075, length: float = 0.25) -> SheetModel:
+	var sheet := SheetModel.create(15, 50, 0.005, 0.0006, 1.0, 1.0)
+	sheet.cell_width = width / 15
+	sheet.cell_length = length / 50
+	return sheet
+
+
+func _dimensions() -> void:
+	for pair in [Vector2(0.055, 0.24), Vector2(0.08, 0.25), Vector2(0.25, 0.075)]:
+		expect(SaleModel.assess(_sheet(pair.x, pair.y)).accepted, "accepted size %s" % pair)
+	for pair in [
+		Vector2(0.05, 0.25), Vector2(0.085, 0.25), Vector2(0.075, 0.235), Vector2(0.075, 0.255)
+	]:
+		var result := SaleModel.assess(_sheet(pair.x, pair.y))
+		expect(
+			not result.accepted and result.quality == "" and result.order != "",
+			"sound dough can miss the order size %s" % pair
+		)
+	expect(SaleModel.assess(_sheet(0.075, 0.2508)).accepted, "submillimeter cut tolerance")
+	expect(not SaleModel.assess(_sheet(0.075, 0.2512)).accepted, "outside cut tolerance")
+
+
+func _quality() -> void:
+	for thickness in [0.000999, 0.001, 0.001001]:
+		var sheet := _sheet()
+		sheet.thickness[0] = thickness
+		var result := SaleModel.assess(sheet)
+		expect(result.accepted == (thickness < 0.001), "strict thickness %.7f" % thickness)
+	var unmixed := _sheet()
+	unmixed.kneading[0] = 0.99
+	expect(not SaleModel.assess(unmixed).accepted, "one unmixed pocket prevents sale")
+	var layered := _sheet()
+	layered.laminated[0] = 1
+	expect(not SaleModel.assess(layered).accepted, "unbonded layer prevents sale")
+	var broken := _sheet()
+	broken.broken[0] = 1
+	expect(not SaleModel.assess(broken).accepted, "broken dough prevents sale")
+	var corner := _sheet()
+	corner.clear_cell(0)
+	expect(not SaleModel.assess(corner).accepted, "missing corner is not a rectangle")
+	var hole := _sheet()
+	hole.clear_cell(hole.index(25, 7))
+	expect(not SaleModel.assess(hole).accepted, "hole is not a filled rectangle")
+	var folded := _sheet()
+	folded.folded = true
+	expect(not SaleModel.assess(folded).accepted, "unpressed fold cannot be packaged")
+	expect(not SaleModel.assess(null).accepted, "empty bag candidate rejected")
+
+
+func _sale_once() -> void:
+	var sale := SaleModel.new()
+	expect(not sale.deliver() and sale.sales == 0, "no delivery before packaging")
+	expect(not sale.pack(_sheet(0.01)) and sale.bag == null, "invalid piece not consumed")
+	var sheet := _sheet()
+	expect(sale.pack(sheet) and sale.bag == sheet, "valid sheet enters bag")
+	expect(not sale.pack(sheet), "same bag cannot be packed twice")
+	expect(not sale.pack(_sheet()), "another piece cannot replace packed sheet")
+	expect(sale.deliver() and sale.sales == 1 and sale.bag == null, "one delivery records sale")
+	expect(not sale.deliver() and sale.sales == 1, "repeated delivery cannot add sale")
+	expect(not sale.pack(sheet), "completed order cannot sell again")
+	sale.reset()
+	expect(sale.sales == 0 and sale.bag == null, "new session clears bag and sale")
+	expect(sale.pack(_sheet()), "new session accepts a fresh bag")
+
+
+func _piece_transfer(tree: SceneTree) -> void:
+	var place := CuttingPlace.new()
+	place.bench = Rect2(-0.5, -0.5, 1.0, 1.0)
+	tree.root.add_child(place)
+	var piece := place._add_piece(_sheet(), Vector3.ZERO)
+	var other := place._add_piece(_sheet(), Vector3(0.2, 0.0, 0.0))
+	expect(place.press(Vector2.ZERO, false), "select sheet by pointer")
+	expect(place.selected == piece, "pressed sheet is selected")
+	expect(not place.take_piece(piece), "dragged sheet cannot be packaged")
+	place.release()
+	expect(place.selected == piece, "selection remains after release")
+	expect(place.take_piece(piece), "resting sheet transfers")
+	expect(
+		not place.pieces.has(piece) and piece.get_parent() == null,
+		"transferred sheet no longer belongs to cutting place"
+	)
+	expect(place.selected == null and place.pieces.has(other), "other pieces remain")
+	expect(not place.take_piece(piece), "transfer happens once")
+	if piece.get_parent() == null:
+		piece.free()
+	place.press(Vector2(0.2, 0.0), false)
+	place.motion(Vector2(2.0, 2.0))
+	place.release()
+	expect(place.selected == null and place.pieces.is_empty(), "discard clears selection")
+	place.queue_free()
+	await tree.process_frame
+
+
+func _ruler_scale() -> void:
+	var ruler := MeasuringRuler.new()
+	ruler.set_length(0.25)
+	var zero := ruler.get_node_or_null("Marks/Cm0") as Node3D
+	var ten := ruler.get_node_or_null("Marks/Cm10") as Node3D
+	var end := ruler.get_node_or_null("Marks/Cm25") as Node3D
+	expect(zero != null and ten != null and end != null, "ruler shows centimeter marks")
+	if zero != null and ten != null and end != null:
+		expect(
+			is_equal_approx(zero.position.distance_to(ten.position), 0.10),
+			"ten centimeters on ruler equal 0.10 world meters"
+		)
+		expect(
+			is_equal_approx(zero.position.distance_to(end.position), 0.25),
+			"25 centimeter mark equals the cut length"
+		)
+		ruler.set_length(0.08)
+		expect(not ten.visible and not end.visible, "shorter ruler hides old marks")
+	ruler.free()
+
+
+func _play_sale(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var place: CuttingPlace = scene._cutting
+	var bad := place._add_piece(_sheet(0.01), Vector3.ZERO)
+	place.press(Vector2.ZERO, false)
+	place.release()
+	expect(not scene._pack_selected() and place.pieces.has(bad), "bad package keeps piece")
+	place.clear()
+	await tree.process_frame
+	var piece := place._add_piece(_sheet(), Vector3.ZERO)
+	var scrap := place._add_piece(_sheet(0.01), Vector3(0.1, 0.0, 0.0))
+	place.press(Vector2.ZERO, false)
+	expect(not scene._pack_selected(), "play refuses packaging during drag")
+	place.release()
+	expect(scene._pack_selected(), "play packages a qualifying uncut sheet")
+	expect(scene._sale.bag != null and not place.pieces.has(piece), "bag owns packaged sheet")
+	expect(place.pieces.has(scrap), "packaging leaves scraps")
+	expect(not scene._pack_selected(), "play cannot repackage stale selection")
+	expect(scene._deliver(), "play delivers bag")
+	expect(not scene._deliver() and scene._sale.sales == 1, "play delivery is one-time")
+	expect(place.pieces.has(scrap), "delivery leaves scraps for free cutting")
+	scene._reset()
+	expect(
+		scene._sale.sales == 0 and scene._sale.bag == null and place.pieces.is_empty(),
+		"new session resets sale and workbench together"
+	)
+	scene.queue_free()
+	await tree.process_frame
+
+
+func _rolled_sheet_sale(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var piece := Actions.make_lasagna(scene)
+	expect(piece != null, "rolling and pointer cuts produce 75 by 250 mm lasagna")
+	if piece != null:
+		var point := Vector2(piece.global_position.x, piece.global_position.z)
+		scene._cutting.press(point, false)
+		scene._cutting.release()
+		expect(scene._pack_selected(), "real rolled sheet satisfies sale criteria")
+		expect(scene._deliver() and scene._sale.sales == 1, "real sheet completes order")
+	scene.queue_free()
+	await tree.process_frame
+
+
+func _review_cases(tree: SceneTree) -> void:
+	var padded := SheetModel.create(12, 50, 0.005, 0.0006, 1.0, 1.0)
+	for row in padded.length_cells:
+		padded.clear_cell(padded.index(row, 0))
+	expect(SaleModel.assess(padded).accepted, "empty outer column leaves a 55 mm rectangle")
+	var boundary := SheetModel.create(15, 61, 0.005, 0.0006, 1.0, 1.0)
+	boundary.cell_length = 0.239 / 61.0
+	expect(SaleModel.assess(boundary).accepted, "dimension boundary ignores arithmetic roundoff")
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var place: CuttingPlace = scene._cutting
+	var piece := place._add_piece(_sheet(0.055), Vector3.ZERO)
+	var adjacent := place._add_piece(_sheet(0.025), Vector3(-0.04, 0, 0))
+	place.press(Vector2.ZERO, false)
+	place.release()
+	scene._refresh_sale()
+	var ruler_left: float = scene._measure.position.x - 0.015
+	var ruler_right: float = scene._measure.position.x + 0.015
+	for candidate in [piece, adjacent]:
+		var left: float = candidate.position.x - candidate.sheet.width() * 0.5
+		var right: float = candidate.position.x + candidate.sheet.width() * 0.5
+		expect(ruler_right <= left or ruler_left >= right, "ruler does not cover a bench piece")
+	tree.root.size = Vector2i(900, 600)
+	await tree.process_frame
+	expect(scene._pack_selected(), "small window bag setup")
+	await tree.process_frame
+	var button: Button = scene._deliver_button
+	expect(
+		tree.root.get_visible_rect().encloses(button.get_global_rect()),
+		"delivery control stays inside a small viewport"
+	)
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.position = button.get_global_rect().get_center()
+	click.pressed = true
+	tree.root.push_input(click, true)
+	click.pressed = false
+	tree.root.push_input(click, true)
+	expect(scene._sale.sales == 1, "small-window delivery works through pointer input")
+	scene.queue_free()
+	await tree.process_frame
+	tree.root.size = Vector2i(1280, 720)
