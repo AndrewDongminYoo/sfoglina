@@ -25,7 +25,7 @@ const LAY_OUT_LIFT := 0.05
 const SEAM := 0.001
 ## Gap between a sheet laid out and the pieces already here.
 const LAY_OUT_GAP := 0.03
-## A plain straight edge, with no marks: the player judges sizes by eye.
+## A centimeter ruler; its positive X edge lies on the actual cut line.
 const RULER_SIZE := Vector2(0.03, 0.003)
 ## A small kitchen knife: blade (thickness, height, length) and handle. It lies
 ## tilted about its length, so the blade shows from the camera above the bench.
@@ -39,7 +39,8 @@ const RULER_HEIGHT := 0.001
 var center := Vector2.ZERO
 var bench := Rect2()
 var pieces: Array[SheetMesh] = []
-var _ruler := MeshInstance3D.new()
+var selected: SheetMesh = null
+var _ruler := MeasuringRuler.new()
 var _knife := Node3D.new()
 var _moving: SheetMesh = null
 var _move_frames_left := 0
@@ -60,12 +61,6 @@ var _drag_pointer := Vector2.ZERO
 
 
 func _init() -> void:
-	var ruler_material := StandardMaterial3D.new()
-	ruler_material.albedo_color = Color(0.78, 0.79, 0.8)
-	ruler_material.metallic = 0.6
-	ruler_material.roughness = 0.35
-	_ruler.mesh = BoxMesh.new()
-	_ruler.material_override = ruler_material
 	_ruler.hide()
 	add_child(_ruler)
 	var steel := StandardMaterial3D.new()
@@ -127,7 +122,19 @@ func busy() -> bool:
 	return _cutting or _dragged != null
 
 
+## Transfer a resting piece to its new owner, which must eventually free the mesh.
+func take_piece(piece: SheetMesh) -> bool:
+	if moving() or busy() or not is_instance_valid(piece) or not pieces.has(piece):
+		return false
+	pieces.erase(piece)
+	if selected == piece:
+		selected = null
+	remove_child(piece)
+	return true
+
+
 func clear() -> void:
+	selected = null
 	_cutting = false
 	_dragged = null
 	_moving = null
@@ -229,6 +236,7 @@ func press(point: Vector2, knife: bool) -> bool:
 	var piece := _piece_at(point)
 	if piece == null:
 		return false
+	selected = piece
 	_dragged = piece
 	_drag_start = piece.position
 	_drag_press = point
@@ -262,6 +270,8 @@ func release() -> void:
 		if _drag_pointer.is_finite() and bench.has_point(_drag_pointer):
 			piece.position = _drag_start
 		else:
+			if selected == piece:
+				selected = null
 			pieces.erase(piece)
 			remove_child(piece)
 			piece.queue_free()
@@ -290,6 +300,8 @@ func cut(a: Vector2, b: Vector2) -> bool:
 ## Put the two pieces of `target` in its place, with the cut edge of each on the
 ## line. No other piece moves.
 func _split(target: SheetMesh, cut_pieces: Array[SheetModel], line: float, across: bool) -> void:
+	if selected == target:
+		selected = null
 	var axis := Vector3(0.0, 0.0, 1.0) if across else Vector3(1.0, 0.0, 0.0)
 	var sizes := [cut_pieces[0].length(), cut_pieces[1].length()]
 	if not across:
@@ -390,7 +402,7 @@ func _show_ruler() -> void:
 	var along := (b - a) / length if a.distance_to(b) > 0.0 else Vector2(1.0, 0.0)
 	var side := Vector2(-along.y, along.x)
 	var middle := (a + b) * 0.5 + side * RULER_SIZE.x * 0.5
-	(_ruler.mesh as BoxMesh).size = Vector3(RULER_SIZE.x, RULER_SIZE.y, length)
+	_ruler.set_length(length)
 	_ruler.position = Vector3(middle.x, RULER_HEIGHT + RULER_SIZE.y * 0.5, middle.y)
 	_ruler.rotation = Vector3(0.0, atan2(along.x, along.y), 0.0)
 	_ruler.show()
