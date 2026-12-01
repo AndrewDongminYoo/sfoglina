@@ -11,7 +11,9 @@ permissions:
 jobs:
   godot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The suites take about 15 minutes on a hosted runner; the cutting suite pushed
+    # them past a 15-minute limit.
+    timeout-minutes: 30
     env:
       GODOT_RELEASE: 4.7.2-stable
       # Reviewed checksum of the Standard Linux x86_64 archive; update it together with .godot-version.

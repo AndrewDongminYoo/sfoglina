@@ -20,6 +20,11 @@ extends Node3D
 ## - "Letter fold" folds both ends to the middle, in three layers, to square the
 ##   round ends. "Turn 90°" turns a sheet that is out on the bench, so its length
 ##   becomes its width; a sheet longer than the rollers does not turn.
+## - "Lay out" moves the sheet that is out on the bench to the cutting place beside
+##   the machine and lays it straight at its full length; a stack unfolds. It does
+##   not go back into the machine. With "Knife", press, drag and release to cut
+##   against a ruler; without it, drag a piece off the bench to throw it away (see
+##   CuttingPlace).
 ##
 ## Capture mode renders one frame to a PNG and quits. User arguments:
 ##   --capture=<path>    write the PNG and quit
@@ -47,6 +52,13 @@ extends Node3D
 ##   --top               look down on the bench in front of the machine
 ##   --table             look low along the bench at the laid sheet
 ##   --front             look at the front edge of the bench
+##   --lay-out           lay the sheet out at the cutting place, after --lift
+##   --cuts=<lines>      cut the laid-out sheet, after --lay-out. Lines are
+##                       comma-separated: across:<m> runs across it <m> meters from
+##                       its row 0 edge, along:<m> runs along it <m> meters from
+##                       its column 0 edge, both measured as it was laid out
+##   --ruler=<line>      hold the knife on one more line, as --cuts, without
+##                       letting go
 
 const COLUMNS := 16
 const ROWS := 12
@@ -88,6 +100,14 @@ const FEED_AGAIN_LIFT := 0.12
 ## Screen distance, in pixels, within which a press hits the dial.
 const HANDLE_REACH := 28.0
 const DIAL_DEAD_RADIUS := 6.0
+## Center (X, Z) of the cutting place: beside the machine on the dial side, clear
+## of the parked sample in experiment 1, in front of the camera.
+const CUT_PLACE := Vector2(-0.04, 0.2)
+## The camera over the machine, and over the cutting place while the selected
+## sheet lies there: (position, target). The cutting view is high over the front of
+## the bench, so a 1 m sheet laid there and the bench left of it are in view.
+const MACHINE_VIEW: Array[Vector3] = [Vector3(0.52, 0.4, 0.5), Vector3(0.06, 0.05, 0.05)]
+const CUTTING_VIEW: Array[Vector3] = [Vector3(0.05, 1.0, 0.75), Vector3(-0.25, 0.0, 0.5)]
 
 var _sheet_mesh := SheetMesh.new()
 var _rig := RollerRig.new()
@@ -99,6 +119,12 @@ var _roller_label := Label.new()
 var _feed_again_button := Button.new()
 var _letter_fold_button := Button.new()
 var _turn_button := Button.new()
+var _lay_out_button := Button.new()
+var _knife_button := Button.new()
+var _cutting := CuttingPlace.new()
+## Sample meshes whose sheet went to the cutting place; they stay hidden.
+var _laid_out: Array[SheetMesh] = []
+var _viewing_cutting := false
 var _holding := false
 var _cranking := false
 var _grab_mouse_y := 0.0
@@ -164,6 +190,21 @@ func _ready() -> void:
 		)
 		_sheet_mesh.refresh_state()
 		_sheet_mesh.redraw()
+	if options.has("lay-out"):
+		if not _lay_out():
+			printerr("FAIL: the sheet was not laid out (in the machine or held)")
+		while _cutting.moving():
+			_frame()
+	for step in String(options.get("cuts", "")).split(",", false):
+		var line := _capture_line(step)
+		if line.is_empty() or not _cutting.cut(line[0], line[1]):
+			printerr("FAIL: the cut %s did not cut" % step)
+	if options.has("ruler"):
+		var line := _capture_line(String(options["ruler"]))
+		if line.is_empty() or not _cutting.press(line[0], true):
+			printerr("FAIL: the ruler %s was not laid" % options["ruler"])
+		else:
+			_cutting.motion(line[1])
 	if options.has("closeup"):
 		_camera.near = 0.001
 		_camera.position = Vector3(MACHINE_X + 0.06, 0.09, NIP_Z + 0.2)
@@ -233,13 +274,22 @@ func _build_world() -> void:
 	_place_sheet_mesh(_sheet_mesh, MACHINE_X)
 	_rig.position = Vector3(MACHINE_X, 0.0, NIP_Z)
 	add_child(_rig)
+	_cutting.center = CUT_PLACE
+	_cutting.bench = Rect2(
+		BENCH_EDGE_X - BENCH_SIZE.x, -BENCH_SIZE.z * 0.5, BENCH_SIZE.x, BENCH_SIZE.z
+	)
+	add_child(_cutting)
 
 	# In front of the machine on the crank side, looking down: the crank orbit
 	# shows as a wide ellipse and the sheet that comes out faces the camera.
 	_camera.fov = 45.0
 	add_child(_camera)
-	_camera.position = Vector3(0.52, 0.4, 0.5)
-	_camera.look_at(Vector3(0.06, 0.05, 0.05))
+	_aim(MACHINE_VIEW)
+
+
+func _aim(view: Array[Vector3]) -> void:
+	_camera.position = view[0]
+	_camera.look_at(view[1])
 
 
 ## Sheet-local +Z points to the back of the machine, so a sheet comes out of the
@@ -270,6 +320,11 @@ func _build_panel() -> void:
 	_turn_button.text = "Turn 90°"
 	_turn_button.pressed.connect(_turn)
 	box.add_child(_turn_button)
+	_connect_cutting_controls()
+	_lay_out_button.text = "Lay out"
+	box.add_child(_lay_out_button)
+	_knife_button.text = "Knife"
+	box.add_child(_knife_button)
 	var entries := [
 		["Fold", _fold],
 		["Dry %ds" % DRY_STEP_SECONDS, dry_step],
@@ -290,6 +345,7 @@ func _reset() -> void:
 	_folding = false
 	_cranking = false
 	_feed_frames_left = 0
+	_clear_cutting()
 	var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 	_roller = RollerModel.new(sheet)
 	_sheet_mesh.set_sheet(sheet)
@@ -297,6 +353,62 @@ func _reset() -> void:
 	_moisture_slider.set_value_no_signal(1.0)
 	_update_label()
 	_place_sheet()
+
+
+func _connect_cutting_controls() -> void:
+	_lay_out_button.pressed.connect(_lay_out)
+	_knife_button.toggle_mode = true
+
+
+## Take every piece off the cutting place and show the samples again.
+func _clear_cutting() -> void:
+	_cutting.clear()
+	for mesh in _laid_out:
+		mesh.show()
+	_laid_out.clear()
+	_knife_button.set_pressed_no_signal(false)
+
+
+func _is_laid_out() -> bool:
+	return _laid_out.has(_sheet_mesh)
+
+
+## True when the sheet is out of the machine and free for "Lay out": not in a pass,
+## not held, not moving, and not folded since the rollers last pressed it.
+func _can_lay_out() -> bool:
+	return not (
+		_roller.loaded
+		or _roller.in_pass()
+		or _holding
+		or _folding
+		or _cranking
+		or _dialing
+		or _feed_frames_left > 0
+		or _cutting.moving()
+		or _is_laid_out()
+		or _sheet_mesh.sheet.folded
+	)
+
+
+## Move the sheet that is out on the bench to the cutting place and lay it
+## straight. Its mesh by the machine is hidden; the sheet does not go back into the
+## machine. Returns false when the sheet cannot be laid out.
+func _lay_out() -> bool:
+	if not _can_lay_out() or not _cutting.lay_out(_sheet_mesh):
+		return false
+	_settle_frames_left = 0
+	_laid_out.append(_sheet_mesh)
+	_sheet_mesh.hide()
+	_place_sheet()
+	return true
+
+
+## The ends of a --cuts or --ruler line on the laid-out sheet, or none.
+func _capture_line(step: String) -> PackedVector2Array:
+	var pair := step.split(":")
+	if pair.size() != 2 or not pair[0] in ["across", "along"] or not pair[1].is_valid_float():
+		return PackedVector2Array()
+	return _cutting.laid_line(pair[0] == "across", float(pair[1]))
 
 
 ## Put a sheet in the top of the machine at once, row 0 at the gap.
@@ -313,17 +425,25 @@ func _lay_flat(mesh: SheetMesh) -> void:
 	mesh.rebuild()
 
 
+## Once the sheet is laid out, the pieces at the cutting place are what is shown.
 func _set_moisture(value: float) -> void:
-	_sheet_mesh.sheet.moisture.fill(value)
-	_sheet_mesh.refresh_state()
+	if _is_laid_out():
+		_cutting.set_moisture(value)
+	else:
+		_sheet_mesh.sheet.moisture.fill(value)
+		_sheet_mesh.refresh_state()
 	_moisture_slider.set_value_no_signal(value)
 	_update_label()
 
 
 func _dry(seconds: float) -> void:
-	var sheet := _sheet_mesh.sheet
-	sheet.dry(seconds, false)
-	_sheet_mesh.refresh_state()
+	var at_cutting := _is_laid_out() and _cutting.has_pieces()
+	var sheet := _cutting.pieces[0].sheet if at_cutting else _sheet_mesh.sheet
+	if at_cutting:
+		_cutting.dry(seconds)
+	else:
+		sheet.dry(seconds, false)
+		_sheet_mesh.refresh_state()
 	# The panel shows the center cell; edges are drier.
 	var center := sheet.index(sheet.length_cells / 2, sheet.width_cells / 2)
 	_moisture_slider.set_value_no_signal(sheet.moisture[center])
@@ -340,6 +460,7 @@ func _fold() -> bool:
 		or _dialing
 		or _folding
 		or _feed_frames_left > 0
+		or _is_laid_out()
 		or _sheet_mesh.sheet.length_cells < 2
 	):
 		return false
@@ -362,6 +483,7 @@ func _letter_fold() -> bool:
 		or _cranking
 		or _dialing
 		or _feed_frames_left > 0
+		or _is_laid_out()
 		or _sheet_mesh.sheet.length_cells < 3
 	):
 		return false
@@ -379,7 +501,7 @@ func _letter_fold() -> bool:
 func _turn() -> bool:
 	if _roller.loaded or _roller.in_pass() or _cranking or _dialing or _feed_frames_left > 0:
 		return false
-	if not _sheet_mesh.sheet.turn():
+	if _is_laid_out() or not _sheet_mesh.sheet.turn():
 		return false
 	_holding = false
 	_lay_flat(_sheet_mesh)
@@ -497,6 +619,7 @@ func _feed_again() -> void:
 		or _dialing
 		or _feed_frames_left > 0
 		or _sheet_mesh.grid.resting
+		or _is_laid_out()
 	):
 		return
 	var grid := _sheet_mesh.grid
@@ -589,6 +712,7 @@ func _physics_process(_delta: float) -> void:
 
 
 func _frame() -> void:
+	_cutting.frame()
 	if _feed_frames_left > 0:
 		_animate_feed_again()
 		_place_sheet()
@@ -615,6 +739,7 @@ func _frame() -> void:
 func _place_sheet() -> void:
 	_rig.set_crank_angle(_roller.turned, _camera)
 	_rig.set_dial_angle(_roller.dial * RollerModel.DIAL_STEP_ANGLE)
+	var laid_out := _is_laid_out()
 	_feed_again_button.disabled = (
 		_roller.loaded
 		or _roller.in_pass()
@@ -622,10 +747,11 @@ func _place_sheet() -> void:
 		or _folding
 		or _feed_frames_left > 0
 		or _sheet_mesh.grid.resting
+		or laid_out
 	)
 	var sheet := _sheet_mesh.sheet
 	_letter_fold_button.disabled = (
-		_roller.in_pass() or _holding or _feed_frames_left > 0 or sheet.length_cells < 3
+		_roller.in_pass() or _holding or _feed_frames_left > 0 or sheet.length_cells < 3 or laid_out
 	)
 	_turn_button.disabled = (
 		_roller.loaded
@@ -633,15 +759,27 @@ func _place_sheet() -> void:
 		or _holding
 		or _feed_frames_left > 0
 		or sheet.length() > RollerModel.ROLLER_WIDTH * (1.0 + 1e-6)
+		or laid_out
 	)
+	if laid_out != _viewing_cutting:
+		_viewing_cutting = laid_out
+		_aim(CUTTING_VIEW if laid_out else MACHINE_VIEW)
+	_lay_out_button.disabled = not _can_lay_out()
+	_knife_button.disabled = not (laid_out and _cutting.has_pieces())
+	if _knife_button.disabled:
+		_knife_button.set_pressed_no_signal(false)
 	_update_roller_label()
 
 
-## Release must also arrive when a drag ends over a UI control.
+## Release must also arrive when a drag ends over a UI control. Motion over a
+## control does not reach _unhandled_input, so the cutting place takes the point
+## of the release here.
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			if _cutting.busy():
+				_cutting.motion(_bench_point(button.position))
 			_release()
 
 
@@ -655,7 +793,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_release()
 	elif event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
-		if _holding:
+		if _cutting.busy():
+			_cutting.motion(_bench_point(motion.position))
+		elif _holding:
 			_sheet_mesh.grid.set_lift((_grab_mouse_y - motion.position.y) * LIFT_PER_PIXEL)
 		elif _folding:
 			var point := _hand_point(motion.position)
@@ -687,10 +827,26 @@ func _press(screen_position: Vector2) -> void:
 		# could jump several settings at once without the hand noticing.
 		_dialing = true
 		_gesture_mouse = screen_position
+	elif (
+		_is_laid_out()
+		and _cutting.press(_bench_point(screen_position), _knife_button.button_pressed)
+	):
+		_place_sheet()
 	elif _roller.in_pass():
 		_press_hanging(screen_position)
-	elif not _roller.loaded:
+	elif not _roller.loaded and not _is_laid_out():
 		_grab(screen_position)
+
+
+## The pointer on the bench plane, as (X, Z), or Vector2.INF when the ray does not
+## come down onto it.
+func _bench_point(screen_position: Vector2) -> Vector2:
+	var origin := _camera.project_ray_origin(screen_position)
+	var direction := _camera.project_ray_normal(screen_position)
+	if direction.y > -1e-6:
+		return Vector2.INF
+	var hit := origin + direction * (-origin.y / direction.y)
+	return Vector2(hit.x, hit.z)
 
 
 ## While the crank is stopped in a pass, a press on the part that hangs from the
@@ -757,6 +913,9 @@ func _grab(screen_position: Vector2) -> void:
 
 
 func _release() -> void:
+	if _cutting.busy():
+		_cutting.release()
+		_place_sheet()
 	if _cranking:
 		_roller.stop_crank()
 	_cranking = false
@@ -808,6 +967,11 @@ func _update_roller_label() -> void:
 		if laid != null:
 			var way := "the machine" if laid.direction() < 0.0 else "the front"
 			_roller_label.text += "\nTo fold, stop and drag the hanging part toward %s" % way
+	elif _is_laid_out():
+		_roller_label.text += (
+			"\nAt the cutting place: take the knife and drag a line to cut,"
+			+ "\nor drag a piece off the bench to throw it away"
+		)
 	elif not _roller.loaded:
 		_roller_label.text += "\nOut on the bench: lift, fold, or turn it, or feed it again"
 	elif not _roller.can_feed():

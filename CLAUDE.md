@@ -13,6 +13,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh cutting
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
@@ -42,6 +43,11 @@ The panel shows the dial setting and its gap in millimeters, from the manufactur
 After a pass the sheet is out on the bench: drag the edge of a sheet that lies straight upward to lift it (a folded stack is not lifted), use 반으로 접기 to fold it in half, and use 다시 넣기 to carry it back into the top of the machine.
 Use 세 겹 접기 to fold both ends to the middle in three layers, which puts the round ends of the hand-made disc inside and makes the ends straight.
 Use 90° 돌리기 to turn a sheet that is out on the bench, so its length becomes its width; a sheet longer than the 150 mm rollers does not turn.
+Use 펼치기 when the rolling is done: the sheet that is out on the bench, also a zigzag stack, moves to the cutting place beside the machine and lies straight at its full length. It does not go back into the machine.
+A sheet folded with 반으로 접기 or 세 겹 접기 is several layers and is laid out only after a pass presses it.
+The second sample is laid out beside the first one's pieces. The knife works while the selected sample is at the cutting place.
+Take the knife with 칼, then press on the bench, drag, and let go: a plain ruler lies from the press toward the pointer, snapped across or along the sheet, and the knife cuts the piece under it from edge to edge. A cut along snaps to the 5 mm cell boundary, and the ruler is drawn there.
+Without the knife, drag a piece off the bench to throw it away.
 Reset restores both samples.
 Finish a pass before switching sheets, folding, or turning; a stack fed again stays in the machine until it is cranked through, and 다시 넣기 waits until the hand has laid the rest down.
 The clock is frozen by default for repeatable comparison; the clock toggle enables real-time bench drying between passes.
