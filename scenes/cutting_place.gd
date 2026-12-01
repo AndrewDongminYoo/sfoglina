@@ -322,9 +322,10 @@ func _add_piece(sheet: SheetModel, at: Vector3) -> SheetMesh:
 	piece.position = Vector3(at.x, 0.0, at.z)
 	piece.rotation = Vector3(0.0, PI, 0.0)
 	piece.set_sheet(sheet)
-	# Drawn SEAM smaller, about its center, so two pieces that meet show a gap.
+	# Drawn SEAM smaller, about its center, so two pieces that meet show a gap; a
+	# piece shorter than the seam is drawn at half its size, never at none.
 	piece.scale = Vector3(
-		maxf(0.0, 1.0 - SEAM / sheet.width()), 1.0, maxf(0.0, 1.0 - SEAM / sheet.length())
+		1.0 - minf(SEAM / sheet.width(), 0.5), 1.0, 1.0 - minf(SEAM / sheet.length(), 0.5)
 	)
 	pieces.append(piece)
 	return piece

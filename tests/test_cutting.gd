@@ -894,6 +894,13 @@ func _a_cut_moves_no_other_piece(scene: Preview) -> void:
 		absf(halves[0].sheet.width() - drawn - CuttingPlace.SEAM) <= 1e-6,
 		"a piece is drawn a seam smaller than it is (%.4f m)" % (halves[0].sheet.width() - drawn)
 	)
+	# A sliver shorter than the seam is still drawn, at half its length or more.
+	var sliver := SheetModel.create(16, 1, Preview.CELL, 0.001, 1.0)
+	sliver.cell_length = CuttingPlace.SEAM * 0.8
+	var thin := place._add_piece(sliver, Vector3(middle.x, 0.0, middle.y + 0.1))
+	expect(
+		thin.scale.z >= 0.5, "a piece shorter than the seam is still drawn (%.2f)" % thin.scale.z
+	)
 	place.clear()
 
 
