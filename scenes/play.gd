@@ -20,6 +20,7 @@ var _order := Label.new()
 var _selection := Label.new()
 var _counter := Counter.new()
 var _measure := MeasuringRuler.new()
+var _outline := MeshInstance3D.new()
 
 
 func _build_world() -> void:
@@ -27,6 +28,25 @@ func _build_world() -> void:
 	_measure.set_length(0.30)
 	_measure.hide()
 	add_child(_measure)
+	_outline.name = "SelectionOutline"
+	var border := ImmediateMesh.new()
+	border.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for corner in [
+		Vector2(-0.5, -0.5),
+		Vector2(0.5, -0.5),
+		Vector2(0.5, 0.5),
+		Vector2(-0.5, 0.5),
+		Vector2(-0.5, -0.5)
+	]:
+		border.surface_add_vertex(Vector3(corner.x, 0.0, corner.y))
+	border.surface_end()
+	_outline.mesh = border
+	var ink := StandardMaterial3D.new()
+	ink.albedo_color = Color(0.12, 0.3, 0.28)
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_outline.material_override = ink
+	_outline.hide()
+	add_child(_outline)
 
 
 func _build_panel() -> void:
@@ -153,9 +173,19 @@ func _refresh_sale() -> void:
 	_deliver_button.disabled = _sale.bag == null or _sale.sales != 0
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
 	_measure.visible = selected and not _cutting.busy() and not _cutting.moving()
+	_outline.visible = _measure.visible
 	if _measure.visible:
 		var frame := piece.global_transform.orthonormalized()
 		var bounds := SaleModel.footprint(piece.sheet)
+		var size := Vector2(bounds.size) * Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
+		var center := (
+			(Vector2(bounds.position) + Vector2(bounds.size) * 0.5)
+			* Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
+		)
+		center -= Vector2(piece.sheet.width(), piece.sheet.length()) * 0.5
+		_outline.transform = frame
+		_outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
+		_outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
 		var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
 		_measure.transform = frame
 		_measure.position = frame * Vector3(0.0, 0.003, start + 0.15)

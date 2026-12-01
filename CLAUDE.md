@@ -33,7 +33,7 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 Run the project with F5, or run `scenes/play.tscn` directly.
 The scene shares the machine and cutting controls with experiment 1 through `scenes/workbench.gd`.
 Roll, fold, lay out, and cut the sheet when needed; with the knife put down, click a piece to select it.
-A 30 cm ruler appears beside the selected piece, and the cutting ruler also has centimeter markings.
+An outline marks the selected piece, with a 30 cm ruler beside the group; the cutting ruler also has centimeter markings.
 Use 선택한 면 봉투에 담기 to package the selected sheet and 손님에게 건네기 to complete the sale once.
 A refused piece remains on the bench with a reason; remaining pieces stay available after a sale.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.

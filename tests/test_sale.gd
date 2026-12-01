@@ -12,6 +12,7 @@ func run(tree: SceneTree) -> void:
 	await _piece_transfer(tree)
 	_ruler_scale()
 	await _play_sale(tree)
+	await _selection_outline(tree)
 	await _rolled_sheet_sale(tree)
 	await _review_cases(tree)
 
@@ -159,6 +160,42 @@ func _play_sale(tree: SceneTree) -> void:
 		scene._sale.sales == 0 and scene._sale.bag == null and place.pieces.is_empty(),
 		"new session resets sale and workbench together"
 	)
+	scene.queue_free()
+	await tree.process_frame
+
+
+func _selection_outline(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var place: CuttingPlace = scene._cutting
+	place._add_piece(_sheet(), Vector3.ZERO)
+	expect(place.cut(Vector2(0.0175, -0.2), Vector2(0.0175, 0.2)), "split 55 and 20 mm strips")
+	var marker := scene.get_node_or_null("SelectionOutline") as MeshInstance3D
+	expect(marker != null, "selected strip has a visible outline")
+	if marker != null:
+		var previous := Vector3.INF
+		for piece in place.pieces:
+			var point := Vector2(piece.position.x, piece.position.z)
+			place.press(point, false)
+			scene._refresh_sale()
+			expect(not marker.visible, "outline hides while dragging")
+			place.release()
+			scene._refresh_sale()
+			var bounds := marker.global_transform * marker.get_aabb()
+			expect(marker.visible and marker.position != previous, "outline follows selected strip")
+			expect(
+				(
+					is_equal_approx(bounds.get_center().x, piece.global_position.x)
+					and bounds.size.x > piece.sheet.width()
+					and bounds.size.x < piece.sheet.width() + 0.01
+				),
+				"outline encloses only the selected footprint"
+			)
+			previous = marker.position
+		scene._reset()
+		expect(not marker.visible, "reset clears selected outline")
 	scene.queue_free()
 	await tree.process_frame
 
