@@ -12,22 +12,26 @@ extends Node3D
 ## - With the knife, a press, a drag and a release lay the ruler from the press
 ##   toward the pointer, snapped to across or along the sheet, and cut the piece
 ##   under it from edge to edge on release. The two pieces lie where they were cut,
-##   PIECE_GAP apart, and the pieces past the cut move PIECE_GAP on with them; when
-##   that would push a piece off the bench, the other side moves, and with no room
-##   on either side no gap opens.
+##   and no other piece moves; each piece is drawn SEAM smaller, so the cut shows as
+##   a thin gap. With the knife taken, the knife follows the pointer (hover()).
 ## - Without the knife, a press on a piece takes it; released off the bench, it is
 ##   gone, and released on the bench it goes back where it lay.
 
 const LAY_OUT_FRAMES := 45
 ## How high the hands carry the sheet on the way.
 const LAY_OUT_LIFT := 0.05
-## Gap between two pieces after a cut, so the cut shows.
-const PIECE_GAP := 0.01
+## Each piece is drawn this much shorter and narrower than it is, so a cut shows
+## as a thin gap. Only the drawing is scaled; lines are measured on the piece.
+const SEAM := 0.001
 ## Gap between a sheet laid out and the pieces already here.
 const LAY_OUT_GAP := 0.03
 ## A plain straight edge, with no marks: the player judges sizes by eye.
 const RULER_SIZE := Vector2(0.03, 0.003)
-const KNIFE_SIZE := Vector3(0.0015, 0.025, 0.08)
+## A small kitchen knife: blade (thickness, height, length) and handle. It lies
+## tilted about its length, so the blade shows from the camera above the bench.
+const BLADE_SIZE := Vector3(0.0015, 0.022, 0.09)
+const HANDLE_SIZE := Vector3(0.012, 0.016, 0.09)
+const KNIFE_TILT := 0.7
 ## Height of the ruler's underside above the bench: on top of a thin sheet.
 const RULER_HEIGHT := 0.001
 
@@ -36,7 +40,7 @@ var center := Vector2.ZERO
 var bench := Rect2()
 var pieces: Array[SheetMesh] = []
 var _ruler := MeshInstance3D.new()
-var _knife := MeshInstance3D.new()
+var _knife := Node3D.new()
 var _moving: SheetMesh = null
 var _move_frames_left := 0
 var _move_from := PackedVector3Array()
@@ -64,16 +68,49 @@ func _init() -> void:
 	_ruler.material_override = ruler_material
 	_ruler.hide()
 	add_child(_ruler)
-	var knife_material := StandardMaterial3D.new()
-	knife_material.albedo_color = Color(0.25, 0.26, 0.28)
-	knife_material.metallic = 0.8
-	knife_material.roughness = 0.3
-	var blade := BoxMesh.new()
-	blade.size = KNIFE_SIZE
-	_knife.mesh = blade
-	_knife.material_override = knife_material
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.82, 0.83, 0.85)
+	steel.metallic = 0.9
+	steel.roughness = 0.2
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = Color(0.32, 0.2, 0.12)
+	wood.roughness = 0.6
+	# The tip is at the knife's origin, and the knife runs along +Z from it.
+	for part in [
+		[BLADE_SIZE, steel, BLADE_SIZE.z * 0.5],
+		[HANDLE_SIZE, wood, BLADE_SIZE.z + HANDLE_SIZE.z * 0.5]
+	]:
+		var box := BoxMesh.new()
+		box.size = part[0]
+		var mesh := MeshInstance3D.new()
+		mesh.mesh = box
+		mesh.material_override = part[1]
+		mesh.position = Vector3(0.0, part[0].y * 0.5, part[2])
+		_knife.add_child(mesh)
 	_knife.hide()
 	add_child(_knife)
+
+
+## The knife follows the pointer at bench point `point` while it is taken and no
+## cut runs; it hides when it is put down or the pointer leaves the bench. With no
+## point (not finite), a taken knife stays where it is.
+func hover(point: Vector2, knife_taken: bool) -> void:
+	if _cutting:
+		return
+	if not knife_taken:
+		_knife.hide()
+	elif point.is_finite():
+		if bench.has_point(point):
+			_place_knife(point, 0.0)
+		else:
+			_knife.hide()
+
+
+## The knife with its tip at `point` and its length at `yaw` about the vertical.
+func _place_knife(point: Vector2, yaw: float) -> void:
+	_knife.position = Vector3(point.x, RULER_HEIGHT, point.y)
+	_knife.rotation = Vector3(0.0, yaw, KNIFE_TILT)
+	_knife.show()
 
 
 func has_pieces() -> bool:
@@ -123,7 +160,7 @@ func lay_out(source: SheetMesh) -> bool:
 	if sheet.length() < bench.size.y:
 		z = clampf(z, bench.position.y + half, bench.end.y - half)
 	var piece := _add_piece(sheet, Vector3(x, 0.0, z))
-	_laid_frame = piece.global_transform
+	_laid_frame = piece.global_transform.orthonormalized()
 	_laid_size = Vector2(sheet.width(), sheet.length())
 	_move_to = piece.grid.position.duplicate()
 	if source.grid.position.size() != _move_to.size():
@@ -215,9 +252,10 @@ func release() -> void:
 	if _cutting:
 		_cutting = false
 		_ruler.hide()
-		_knife.hide()
 		if not moving():
 			cut(_press, CutLine.snapped_end(_press, _pointer))
+		# The knife is still in hand: it stays at the pointer.
+		hover(_pointer, true)
 	elif _dragged != null:
 		var piece := _dragged
 		_dragged = null
@@ -250,50 +288,18 @@ func cut(a: Vector2, b: Vector2) -> bool:
 
 
 ## Put the two pieces of `target` in its place, with the cut edge of each on the
-## line and a gap between them. The pieces on the far side of the line move the
-## gap on with the far piece; when that would push one off the bench, the near
-## side moves instead, and when neither side has room, no gap opens.
+## line. No other piece moves.
 func _split(target: SheetMesh, cut_pieces: Array[SheetModel], line: float, across: bool) -> void:
 	var axis := Vector3(0.0, 0.0, 1.0) if across else Vector3(1.0, 0.0, 0.0)
 	var sizes := [cut_pieces[0].length(), cut_pieces[1].length()]
 	if not across:
 		sizes = [cut_pieces[0].width(), cut_pieces[1].width()]
-	var frame_of := target.global_transform
+	var frame_of := target.global_transform.orthonormalized()
 	pieces.erase(target)
 	remove_child(target)
 	target.queue_free()
-	var places := {}
-	for side in [1.0, -1.0, 0.0]:
-		var gap: float = PIECE_GAP * absf(side)
-		var first: Vector3 = (
-			frame_of * (axis * (line - sizes[0] * 0.5 - (gap if side < 0.0 else 0.0)))
-		)
-		var rest: Vector3 = (
-			frame_of * (axis * (line + sizes[1] * 0.5 + (gap if side > 0.0 else 0.0)))
-		)
-		places = {"first": first, "rest": rest, "moved": {}}
-		var fits := _on_bench(first, cut_pieces[0]) and _on_bench(rest, cut_pieces[1])
-		for other in pieces:
-			var past := (frame_of.affine_inverse() * other.global_position).dot(axis) - line
-			if side != 0.0 and past * side > 0.0:
-				var moved: Vector3 = (
-					other.global_position + frame_of.basis * axis * PIECE_GAP * side
-				)
-				places["moved"][other] = moved
-				fits = fits and _on_bench(moved, other.sheet)
-		if fits or side == 0.0:
-			break
-	for other in places["moved"]:
-		other.global_position = places["moved"][other]
-	_add_piece(cut_pieces[0], places["first"])
-	_add_piece(cut_pieces[1], places["rest"])
-
-
-## True when a piece of `sheet` centered at `center` lies on the bench.
-func _on_bench(center: Vector3, sheet: SheetModel) -> bool:
-	var half := Vector2(sheet.width(), sheet.length()) * 0.5
-	var area := Rect2(Vector2(center.x, center.z) - half, half * 2.0)
-	return bench.grow(1e-6).encloses(area)
+	_add_piece(cut_pieces[0], frame_of * (axis * (line - sizes[0] * 0.5)))
+	_add_piece(cut_pieces[1], frame_of * (axis * (line + sizes[1] * 0.5)))
 
 
 ## Dry every piece on the open bench.
@@ -316,12 +322,20 @@ func _add_piece(sheet: SheetModel, at: Vector3) -> SheetMesh:
 	piece.position = Vector3(at.x, 0.0, at.z)
 	piece.rotation = Vector3(0.0, PI, 0.0)
 	piece.set_sheet(sheet)
+	# Drawn SEAM smaller, about its center, so two pieces that meet show a gap; a
+	# piece shorter than the seam is drawn at half its size, never at none.
+	piece.scale = Vector3(
+		1.0 - minf(SEAM / sheet.width(), 0.5), 1.0, 1.0 - minf(SEAM / sheet.length(), 0.5)
+	)
 	pieces.append(piece)
 	return piece
 
 
 func _local(piece: SheetMesh, point: Vector2) -> Vector2:
-	var local := piece.to_local(Vector3(point.x, 0.0, point.y))
+	# Without the drawn scale (SEAM), so lines are measured on the piece itself.
+	var local := (
+		piece.global_transform.orthonormalized().affine_inverse() * Vector3(point.x, 0.0, point.y)
+	)
 	return Vector2(local.x, local.z)
 
 
@@ -367,8 +381,9 @@ func _show_ruler() -> void:
 		var lb := _local(target, b)
 		if not CutLine.runs_across(la, lb):
 			var x := CutLine.line_at(target.sheet, la, lb)
-			var ga := target.to_global(Vector3(x, 0.0, la.y))
-			var gb := target.to_global(Vector3(x, 0.0, lb.y))
+			var frame := target.global_transform.orthonormalized()
+			var ga := frame * Vector3(x, 0.0, la.y)
+			var gb := frame * Vector3(x, 0.0, lb.y)
 			a = Vector2(ga.x, ga.z)
 			b = Vector2(gb.x, gb.z)
 	var length := maxf(a.distance_to(b), 0.001)
@@ -379,6 +394,4 @@ func _show_ruler() -> void:
 	_ruler.position = Vector3(middle.x, RULER_HEIGHT + RULER_SIZE.y * 0.5, middle.y)
 	_ruler.rotation = Vector3(0.0, atan2(along.x, along.y), 0.0)
 	_ruler.show()
-	_knife.position = Vector3(b.x, RULER_HEIGHT + KNIFE_SIZE.y * 0.5, b.y)
-	_knife.rotation = _ruler.rotation
-	_knife.show()
+	_place_knife(b, _ruler.rotation.y)
