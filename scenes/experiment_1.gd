@@ -49,6 +49,8 @@ func _build_panel() -> void:
 		+ "\n길게 나오는 반죽은 손잡이를 멈추고, 늘어진 부분을 놓이는 방향의 반대쪽으로 끌어 접습니다."
 		+ "\n곧게 놓인 반죽은 가장자리를 위로 끌어 들어 볼 수 있습니다."
 		+ "\n다이얼은 양방향으로 돌립니다."
+		+ "\n다 민 반죽은 펼치기로 옆자리에 곧게 펼치고, 칼을 들고 끌었다 놓아 자를 대고 자릅니다."
+		+ "\n자른 조각은 작업대 밖으로 끌어 버립니다."
 	)
 	panel.add_child(hint)
 	panel.add_child(_roller_label)
@@ -73,6 +75,11 @@ func _build_panel() -> void:
 	_feed_again_button.text = "다시 넣기"
 	_feed_again_button.pressed.connect(_feed_again)
 	row.add_child(_feed_again_button)
+	_connect_cutting_controls()
+	_lay_out_button.text = "펼치기"
+	row.add_child(_lay_out_button)
+	_knife_button.text = "칼"
+	row.add_child(_knife_button)
 	var reset := Button.new()
 	reset.text = "두 장 처음부터"
 	reset.pressed.connect(_reset)
@@ -91,6 +98,7 @@ func _reset() -> void:
 	_clock_running = false
 	_clock_elapsed = 0.0
 	_clock_button.set_pressed_no_signal(false)
+	_clear_cutting()
 	for i in 2:
 		var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 		if i == 1:
@@ -115,11 +123,11 @@ func _set_clock(enabled: bool) -> void:
 ## sheet that came out keeps its shape and settles over the next frames, without
 ## blocking input.
 func _select_sample(which: int) -> void:
-	if which == _selected:
+	if which == _selected or _laid_out.has(_samples[which]):
 		return
 	if _roller.in_pass() or _holding or _cranking or _dialing or _feed_frames_left > 0:
 		return
-	if _stack_waits():
+	if _cutting.busy() or _stack_waits():
 		return
 	var parked := _samples[_selected]
 	_out[_selected] = not _roller.loaded
@@ -161,12 +169,15 @@ func _stack_waits() -> bool:
 
 func _place_sheet() -> void:
 	super._place_sheet()
-	var busy := _roller.in_pass() or _holding or _feed_frames_left > 0 or _stack_waits()
+	var busy := (
+		_roller.in_pass() or _holding or _feed_frames_left > 0 or _cutting.busy() or _stack_waits()
+	)
 	for i in 2:
 		_place_sheet_mesh(_samples[i], MACHINE_X if i == _selected else PARKED_X)
 		_selection_buttons[i].set_pressed_no_signal(i == _selected)
-		_selection_buttons[i].disabled = busy
-	_fold_button.disabled = busy or _sheet_mesh.sheet.length_cells < 2
+		# A sample laid out at the cutting place does not come back to the machine.
+		_selection_buttons[i].disabled = busy or (i != _selected and _laid_out.has(_samples[i]))
+	_fold_button.disabled = busy or _sheet_mesh.sheet.length_cells < 2 or _is_laid_out()
 
 
 func _physics_process(delta: float) -> void:
@@ -182,8 +193,10 @@ func _physics_process(delta: float) -> void:
 		_clock_elapsed += delta
 		if _clock_elapsed >= 1.0:
 			for sample in _samples:
-				sample.sheet.dry(_clock_elapsed, false)
-				sample.refresh_state()
+				if not _laid_out.has(sample):
+					sample.sheet.dry(_clock_elapsed, false)
+					sample.refresh_state()
+			_cutting.dry(_clock_elapsed)
 			_clock_elapsed = 0.0
 	super._physics_process(delta)
 
@@ -192,6 +205,8 @@ func _update_roller_label() -> void:
 	# Report the machine setting without revealing either sheet's moisture or load.
 	_roller_label.text = "다이얼 %d · 롤러 간격 %.1f mm" % [_roller.dial, _roller.gap() * 1000.0]
 	# The way to drag the hanging part to fold it changes with each fold.
+	if _is_laid_out():
+		_roller_label.text += "\n칼을 들고 반죽 위를 눌러 끌었다 놓으면 자를 대고 자릅니다."
 	var laid := _sheet_mesh.grid.laid
 	if _roller.in_pass() and laid != null:
 		var way := "기계 쪽" if laid.direction() < 0.0 else "앞쪽"

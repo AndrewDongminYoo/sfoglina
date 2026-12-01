@@ -173,3 +173,14 @@ The sheet that comes out of the machine is now laid on the bench, as designed in
 - A thin sheet in the air is translucent, so the bench or the machine shows through it.
 - While a sheet is laid, where it lands is set mostly by the tip of the laid part, not by stiffness. The drying sample keeps less slack in the part that hangs (`LAID_SAG` falls with the cube root of its stiffening, a tuning value), so it hangs in a wider bend: in the test case it passes 1.6 cm above the bench 16 mm in front of the gap, against 8 mm for the fresh sample. The samples still differ in the edge lift between passes and in crank load.
 - Switching samples keeps a laid sheet: a selected sample that a pass laid on the bench, straight or in a stack, waits in front of the machine until "feed again".
+
+## Correction (2026-12-01, lasagna cutting)
+
+The finished sheet can now be cut, as designed in `docs/specs/2026-12-01-lasagna-cutting-design.md` and planned in `docs/plans/2026-12-01-lasagna-cutting.md`.
+
+- 펼치기 moves the selected sample, when it is out on the bench, to the cutting place beside the machine on the dial side and lays it straight at its full length. That sample does not come back to the machine, and its selection button stays disabled; the other sample is still rolled as before, and 펼치기 lays it out beside the first one's pieces, on the side away from the machine.
+- The knife and the cutting place take input only while the selected sample is laid out, so the sample at the machine keeps its edge lift and its fold in a pass. The camera looks at the cutting place while the selected sample is there.
+- A sheet folded with 반으로 접기 or 세 겹 접기 is not laid out until a pass presses it (`SheetModel.folded`), because several layers are not cut at once.
+- With 칼, a drag on the bench lays a plain ruler and cuts the piece under it from edge to edge on release. Without the knife, a piece dragged off the bench is gone.
+- `SheetModel.cut_across` and `cut_along` return two new sheets; every cell keeps its state, and the volumes add up to the sheet.
+- The bench clock also dries the pieces at the cutting place.
