@@ -46,7 +46,7 @@ Use 90° 돌리기 to turn a sheet that is out on the bench, so its length becom
 Use 펼치기 when the rolling is done: the sheet that is out on the bench, also a zigzag stack, moves to the cutting place beside the machine and lies straight at its full length. It does not go back into the machine.
 A sheet folded with 반으로 접기 or 세 겹 접기 is several layers and is laid out only after a pass presses it.
 The second sample is laid out beside the first one's pieces. The knife works while the selected sample is at the cutting place.
-Take the knife with 칼, then press on the bench, drag, and let go: a plain ruler lies from the press toward the pointer, snapped across or along the sheet, and the knife cuts the piece under it from edge to edge. A cut along snaps to the 5 mm cell boundary, and the ruler is drawn there.
+Take the knife with 칼, then press on the bench, drag, and let go: a plain ruler lies from the press toward the pointer, snapped across or along the sheet, and the knife cuts the piece under it from edge to edge. A cut along snaps to the 5 mm cell boundary, and the ruler is drawn there. The pieces stay where they were cut; a thin gap shows the cut. With the knife taken, the knife follows the pointer over the bench.
 Without the knife, drag a piece off the bench to throw it away.
 Reset restores both samples.
 Finish a pass before switching sheets, folding, or turning; a stack fed again stays in the machine until it is cranked through, and 다시 넣기 waits until the hand has laid the rest down.

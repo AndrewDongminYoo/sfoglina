@@ -61,3 +61,8 @@ Headless Godot runs: one at a time, load average checked first.
 - The gap of a cut pushed the pieces past the line on with no check of the bench, so a piece near its edge could be pushed off it. When the far side has no room, the near side moves instead; when neither has room, the cut opens no gap.
 - `CutLine.overlap()` counted a row along the line when dough lay on either side of it, so a line along the outline of a round end cut the sheet from edge to edge. Now only rows with dough on both sides count.
 - Each of the three has a check in `tests/test_cutting.gd` that failed before the change.
+
+## Correction (2026-12-01, after the first play)
+
+- In play, every cut moved pieces: the gap of each cut (`PIECE_GAP`, 1 cm) pushed all pieces past the line on, and over many cuts the pieces spread across the bench. A cut now moves no piece. The two new pieces meet at the line, and each piece is drawn `CuttingPlace.SEAM` (1 mm) shorter and narrower about its center, so a cut shows as a thin gap. Lines are measured on the pieces without that scale. The bench check for a pushed piece is gone with the push.
+- The knife was a thin upright plate, seen from the camera above the bench as a line, and it showed only during a drag. It is now a blade and a wooden handle, tilted about its length so the blade shows, and it follows the pointer over the bench while it is taken. The scene updates it in `_input()`, before the panel can take the motion, and it stays at the pointer after a cut.

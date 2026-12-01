@@ -781,6 +781,8 @@ func _input(event: InputEvent) -> void:
 			if _cutting.busy():
 				_cutting.motion(_bench_point(button.position))
 			_release()
+	elif event is InputEventMouseMotion:  # Before the panel takes it.
+		_cutting.hover(_bench_point(event.position), _knife_button.button_pressed)
 
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -25,7 +25,7 @@ func run(tree: SceneTree) -> void:
 	_folded_sheet_waits(preview)
 	_stack_lays_out_straight(preview)
 	_lasagna_piece_by_scene_input(preview)
-	_repeated_cuts_keep_apart(preview)
+	_repeated_cuts_do_not_overlap(preview)
 	_release_over_a_panel(preview)
 	_no_lay_out_while_one_moves(preview)
 	_cutting_view_holds_a_meter(preview)
@@ -34,7 +34,8 @@ func run(tree: SceneTree) -> void:
 	_piece_off_the_bench(preview)
 	_ruler_on_the_cut(preview)
 	_knife_skips_a_piece_it_cannot_cut(preview)
-	_gap_keeps_pieces_on_the_bench(preview)
+	_a_cut_moves_no_other_piece(preview)
+	_knife_shows_before_the_drag(preview)
 	preview.queue_free()
 	await tree.process_frame
 	var scene: Experiment = load("res://scenes/experiment_1.tscn").instantiate()
@@ -422,7 +423,7 @@ func _lasagna_piece_by_scene_input(scene: Preview) -> void:
 
 ## Cuts again and again in the gap side of earlier cuts, across and along, leave
 ## every piece at least a gap from every other one.
-func _repeated_cuts_keep_apart(scene: Preview) -> void:
+func _repeated_cuts_do_not_overlap(scene: Preview) -> void:
 	scene._reset()
 	scene._shape_step("pass")
 	scene._shape_step("letter")
@@ -446,8 +447,8 @@ func _repeated_cuts_keep_apart(scene: Preview) -> void:
 	var apart := true
 	for i in pieces.size():
 		for j in range(i + 1, pieces.size()):
-			apart = apart and _gap_between(pieces[i], pieces[j]) >= CuttingPlace.PIECE_GAP - 1e-5
-	expect(apart, "repeated cuts leave every piece at least a gap from the others")
+			apart = apart and _gap_between(pieces[i], pieces[j]) >= -1e-5
+	expect(apart, "repeated cuts leave no piece over another")
 
 
 ## Without the knife, a piece taken on the bench and let go over a panel, where no
@@ -577,8 +578,8 @@ func _short_drag_and_moving_sheet(scene: Preview) -> void:
 	# edge of each piece is still put on the drawn line.
 	var first: SheetMesh = scene._cutting.pieces[0]
 	var rest: SheetMesh = scene._cutting.pieces[1]
-	var on_first := first.to_local(Vector3(middle.x, 0.0, middle.y)).z
-	var on_rest := rest.to_local(Vector3(middle.x, 0.0, middle.y)).z
+	var on_first := _unscaled_local(first, middle).z
+	var on_rest := _unscaled_local(rest, middle).z
 	expect(
 		absf(on_first - first.sheet.length() * 0.5) <= MM,
 		(
@@ -586,10 +587,7 @@ func _short_drag_and_moving_sheet(scene: Preview) -> void:
 			% ((on_first - first.sheet.length() * 0.5) / MM)
 		)
 	)
-	expect(
-		absf(on_rest + rest.sheet.length() * 0.5 + CuttingPlace.PIECE_GAP) <= MM,
-		"the other piece starts a gap past the line"
-	)
+	expect(absf(on_rest + rest.sheet.length() * 0.5) <= MM, "the other piece starts at the line")
 
 
 ## Once the sheet is laid out, Dry and the moisture slider act on the pieces that
@@ -644,7 +642,10 @@ func _ruler_on_the_cut(scene: Preview) -> void:
 	if scene._cutting.pieces.size() != 2:
 		return
 	var first: SheetMesh = scene._cutting.pieces[0]
-	var cut_edge := first.to_global(Vector3(first.sheet.width() * 0.5, 0.0, 0.0)).x
+	# The cut edge of the piece itself; it is drawn SEAM / 2 inside it.
+	var cut_edge := (
+		(first.global_transform.orthonormalized() * Vector3(first.sheet.width() * 0.5, 0.0, 0.0)).x
+	)
 	expect(
 		absf(edge - cut_edge) <= 1e-4,
 		"the ruler lies where the sheet separates (%.2f mm off)" % ((edge - cut_edge) / MM)
@@ -864,32 +865,65 @@ func _knife_skips_a_piece_it_cannot_cut(scene: Preview) -> void:
 	place.clear()
 
 
-## A cut opens a gap and pushes the pieces past the line on; a piece at the edge of
-## the bench is not pushed off it.
-func _gap_keeps_pieces_on_the_bench(scene: Preview) -> void:
+## A cut moves no piece: the two new pieces meet at the line, and the pieces that
+## were not cut stay where they lay. Each piece is drawn SEAM smaller, so the cut
+## shows as a thin gap.
+func _a_cut_moves_no_other_piece(scene: Preview) -> void:
 	var place: CuttingPlace = scene._cutting
 	place.clear()
-	var bench := place.bench
-	var middle := bench.get_center()
-	var width := 16 * Preview.CELL
+	var middle := place.bench.get_center()
 	for side in [-1.0, 0.0, 1.0]:
-		var x: float = middle.x + side * (bench.size.x * 0.5 - width * 0.5 - 0.003)
 		place._add_piece(
-			SheetModel.create(16, 12, Preview.CELL, 0.001, 1.0), Vector3(x, 0.0, middle.y)
+			SheetModel.create(16, 12, Preview.CELL, 0.001, 1.0),
+			Vector3(middle.x + side * 0.1, 0.0, middle.y)
 		)
+	var outer := [place.pieces[0].global_position, place.pieces[2].global_position]
 	var cut := place.cut(
 		Vector2(middle.x + 0.001, middle.y - 0.025), Vector2(middle.x + 0.001, middle.y + 0.025)
 	)
-	var inside := true
-	for piece in place.pieces:
-		inside = (
-			inside
-			and _low_x(piece) >= bench.position.x - 1e-6
-			and _high_x(piece) <= bench.end.x + 1e-6
-		)
 	expect(cut and place.pieces.size() == 4, "setup: the middle piece is cut along")
-	expect(inside, "no piece is pushed off the bench by the gap of a cut")
+	expect(
+		place.pieces[0].global_position == outer[0] and place.pieces[1].global_position == outer[1],
+		"a cut moves no other piece"
+	)
+	var halves: Array[SheetMesh] = [place.pieces[2], place.pieces[3]]
+	var meet := absf(_gap_between(halves[0], halves[1]))
+	expect(meet <= 1e-5, "the two new pieces meet at the line (%.4f m apart)" % meet)
+	var drawn: float = halves[0].scale.x * halves[0].sheet.width()
+	expect(
+		absf(halves[0].sheet.width() - drawn - CuttingPlace.SEAM) <= 1e-6,
+		"a piece is drawn a seam smaller than it is (%.4f m)" % (halves[0].sheet.width() - drawn)
+	)
 	place.clear()
+
+
+## With the knife taken, the knife follows the pointer over the bench before the
+## drag, blade and handle, tilted so that the blade shows from above.
+func _knife_shows_before_the_drag(scene: Preview) -> void:
+	var place: CuttingPlace = scene._cutting
+	place.clear()
+	var middle := place.bench.get_center()
+	place._add_piece(
+		SheetModel.create(16, 12, Preview.CELL, 0.001, 1.0), Vector3(middle.x, 0.0, middle.y)
+	)
+	place.hover(middle, true)
+	expect(place._knife.visible, "the knife shows at the pointer before the drag")
+	expect(place._knife.get_child_count() >= 2, "the knife has a blade and a handle")
+	expect(absf(place._knife.rotation.z) > 0.3, "the knife is tilted so that the blade shows")
+	place.press(middle, true)
+	place.motion(middle + Vector2(0.06, 0.0))
+	place.release()
+	expect(place._knife.visible, "after a cut the knife stays at the pointer")
+	place.hover(middle, false)
+	expect(not place._knife.visible, "without the knife taken, no knife shows")
+	place.clear()
+
+
+## `point` (X, Z) on the bench in the frame of `piece`, without its drawn scale.
+func _unscaled_local(piece: SheetMesh, point: Vector2) -> Vector3:
+	return (
+		piece.global_transform.orthonormalized().affine_inverse() * Vector3(point.x, 0.0, point.y)
+	)
 
 
 func _low_x(piece: SheetMesh) -> float:
