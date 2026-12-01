@@ -75,6 +75,9 @@ var moisture: PackedFloat32Array
 var laminated: PackedByteArray
 ## 0 for dough that hand kneading did not finish, 1 for fully kneaded dough.
 var kneading: PackedFloat32Array
+## True from a fold until the rollers press the sheet: it is still several layers,
+## and several layers are not cut at once.
+var folded := false
 ## Derived cell mask for rendering and bending. Mutations go through the model.
 var broken: PackedByteArray
 ## Exact damage intervals per column in current row coordinates.
@@ -260,6 +263,7 @@ func roll(gap: float, front: float = INF) -> bool:
 				thinned = true
 		total_length += row_lengths[row]
 	if thinned:
+		folded = false
 		_resample_rows(new_thickness, row_lengths, total_length)
 	return thinned or cracked
 
@@ -339,6 +343,7 @@ func fold(at_row: int) -> void:
 	moisture = new_moisture
 	laminated = new_laminated
 	kneading = new_kneading
+	folded = true
 	_refresh_broken()
 
 
@@ -461,6 +466,134 @@ func turn(max_width: float = RollerModel.ROLLER_WIDTH) -> bool:
 	kneading = new_kneading
 	_refresh_broken()
 	return true
+
+
+## Cut across the sheet `at` meters from the edge of row 0. Returns the piece on the
+## row 0 side and the piece past the line, or none when the line misses the dough.
+##
+## Whole rows keep their cells. The row that the line crosses goes whole to the
+## piece whose ends then land nearer where they were. Each piece takes its cell
+## length from its exact share of the volume, so the pieces hold the volume of the
+## sheet. Where all rows hold the same dough, a piece ends exactly at the line;
+## where the crossed row holds more or less dough than the rows of its piece (a
+## round end), the length can be off by up to half a row.
+func cut_across(at: float) -> Array[SheetModel]:
+	var pieces: Array[SheetModel] = []
+	if at <= 0.0 or at >= length() or length_cells < 2:
+		return pieces
+	var row := mini(floori(at / cell_length), length_cells - 1)
+	var share := at / cell_length - row
+	var sums := _row_sums()
+	var before := 0.0
+	for r in row:
+		before += sums[r]
+	var after := 0.0
+	for r in range(row + 1, length_cells):
+		after += sums[r]
+	# Volumes in units of cell_width * cell_length.
+	var first_volume := before + share * sums[row]
+	var rest_volume := after + (1.0 - share) * sums[row]
+	if first_volume <= 0.0 or rest_volume <= 0.0:
+		return pieces
+	var best := -1
+	var best_error := INF
+	for split: int in [row, row + 1]:
+		if split < 1 or split >= length_cells:
+			continue
+		var first_sum := before + (sums[row] if split > row else 0.0)
+		var rest_sum := after + (sums[row] if split == row else 0.0)
+		if first_sum <= 0.0 or rest_sum <= 0.0:
+			continue
+		var first_length := split * cell_length * first_volume / first_sum
+		var rest_length := (length_cells - split) * cell_length * rest_volume / rest_sum
+		var error := absf(first_length - at) + absf(rest_length - (length() - at))
+		if error < best_error:
+			best = split
+			best_error = error
+	if best < 0:
+		return pieces
+	var first := _rows_piece(0, best)
+	var rest := _rows_piece(best, length_cells - best)
+	first.cell_length = cell_length * first_volume / (before + (sums[row] if best > row else 0.0))
+	rest.cell_length = cell_length * rest_volume / (after + (sums[row] if best == row else 0.0))
+	pieces.append(first)
+	pieces.append(rest)
+	return pieces
+
+
+## Cut along the sheet on the boundary before column `at_column`. Returns the piece
+## with column 0 and the piece past the line, or none when the line misses the
+## dough. Every cell keeps its state and size.
+func cut_along(at_column: int) -> Array[SheetModel]:
+	var pieces: Array[SheetModel] = []
+	if at_column < 1 or at_column >= width_cells:
+		return pieces
+	var first := _columns_piece(0, at_column)
+	var rest := _columns_piece(at_column, width_cells - at_column)
+	if first.volume() <= 0.0 or rest.volume() <= 0.0:
+		return pieces
+	pieces.append(first)
+	pieces.append(rest)
+	return pieces
+
+
+## Sum of the cell thicknesses in each row.
+func _row_sums() -> PackedFloat64Array:
+	var sums := PackedFloat64Array()
+	sums.resize(length_cells)
+	for row in length_cells:
+		for column in width_cells:
+			sums[row] += thickness[index(row, column)]
+	return sums
+
+
+## A new sheet of `rows` rows from `first_row` on, with their cells and damage.
+func _rows_piece(first_row: int, rows: int) -> SheetModel:
+	var piece := _empty_like(width_cells, rows)
+	var from := first_row * width_cells
+	var to := (first_row + rows) * width_cells
+	piece.present = present.slice(from, to)
+	piece.thickness = thickness.slice(from, to)
+	piece.moisture = moisture.slice(from, to)
+	piece.laminated = laminated.slice(from, to)
+	piece.kneading = kneading.slice(from, to)
+	for column in width_cells:
+		var spans := PackedVector2Array()
+		for span in _damage[column]:
+			var low := maxf(span.x, first_row) - first_row
+			var high := minf(span.y, first_row + rows) - first_row
+			if high > low:
+				spans.append(Vector2(low, high))
+		piece._damage.append(spans)
+	piece._refresh_broken()
+	return piece
+
+
+## A new sheet of `columns` columns from `first_column` on, with their cells and
+## damage.
+func _columns_piece(first_column: int, columns: int) -> SheetModel:
+	var piece := _empty_like(columns, length_cells)
+	for row in length_cells:
+		for column in range(first_column, first_column + columns):
+			var i := index(row, column)
+			piece.present.append(present[i])
+			piece.thickness.append(thickness[i])
+			piece.moisture.append(moisture[i])
+			piece.laminated.append(laminated[i])
+			piece.kneading.append(kneading[i])
+	for column in range(first_column, first_column + columns):
+		piece._damage.append(_damage[column].duplicate())
+	piece._refresh_broken()
+	return piece
+
+
+func _empty_like(columns: int, rows: int) -> SheetModel:
+	var piece := SheetModel.new()
+	piece.width_cells = columns
+	piece.length_cells = rows
+	piece.cell_width = cell_width
+	piece.cell_length = cell_length
+	return piece
 
 
 ## Width of the sheet in meters, from grid border to grid border.
