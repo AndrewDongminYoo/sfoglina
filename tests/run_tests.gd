@@ -7,6 +7,7 @@ const SUITES := {
 	"cutting": "res://tests/test_cutting.gd",
 	"entry": "res://tests/test_entry_feed.gd",
 	"experiment": "res://tests/test_experiment.gd",
+	"guidance": "res://tests/test_guidance.gd",
 	"presentation": "res://tests/test_presentation.gd",
 	"roller": "res://tests/test_roller.gd",
 	"sag": "res://tests/test_sag.gd",

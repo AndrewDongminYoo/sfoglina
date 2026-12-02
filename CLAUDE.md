@@ -3,6 +3,7 @@
 Sfoglina is a Godot 4.7.2 game about making fresh pasta by hand.
 The product brief is `PRODUCT.md`.
 The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
+The first-order guidance is described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
 
 ## Commands
 
@@ -10,6 +11,7 @@ The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh entry
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
@@ -31,6 +33,8 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 ## Play the first sale
 
 Run the project with F5, or run `scenes/play.tscn` directly.
+Contextual guidance follows the current dough from the hand-made lump through folding, thinning, cutting, packaging, and delivery.
+It recommends actions without enforcing a pass count or dial sequence; drying stays paused throughout this first-order scene.
 The scene shares the machine and cutting controls with experiment 1 through `scenes/workbench.gd`.
 Roll, fold, lay out, and cut the sheet when needed; with the knife put down, click a piece to select it.
 An outline marks the selected piece, with a 30 cm ruler beside the group; the cutting ruler also has centimeter markings.

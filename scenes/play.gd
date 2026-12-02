@@ -1,6 +1,7 @@
 extends "res://scenes/workbench.gd"
 
 const Counter := preload("res://presentation/sale_counter.gd")
+const Guide := preload("res://presentation/first_sale_guide.gd")
 const REASONS := {
 	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
 	"empty": "포장할 면을 골라 주세요.",
@@ -21,6 +22,7 @@ var _selection := Label.new()
 var _counter := Counter.new()
 var _measure := MeasuringRuler.new()
 var _outline := MeshInstance3D.new()
+var _guide := Label.new()
 
 
 func _build_world() -> void:
@@ -76,10 +78,11 @@ func _build_panel() -> void:
 	controls.add_child(_lay_out_button)
 	_knife_button.text = "칼"
 	controls.add_child(_knife_button)
-	var hint := Label.new()
-	hint.text = "칼: 끌었다 놓아 자르기\n맨손: 눌러 선택 · 작업대 밖으로 끌어 버리기\n선택한 면 옆에 30 cm 자가 놓입니다."
-	hint.add_theme_font_size_override("font_size", 14)
-	controls.add_child(hint)
+	_guide.name = "FirstSaleGuide"
+	_guide.custom_minimum_size.x = 280
+	_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_guide.add_theme_font_size_override("font_size", 16)
+	controls.add_child(_guide)
 	controls.add_child(_selection)
 	_pack_button.text = "선택한 면 봉투에 담기"
 	_pack_button.pressed.connect(_pack_selected)
@@ -160,6 +163,7 @@ func _deliver() -> bool:
 
 
 func _refresh_sale() -> void:
+	_refresh_guide()
 	var piece := _cutting.selected
 	var selected := is_instance_valid(piece) and _cutting.pieces.has(piece)
 	_pack_button.disabled = (
@@ -203,3 +207,25 @@ func _refresh_sale() -> void:
 		if _sale.sales != 0
 		else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
 	)
+
+
+func _refresh_guide() -> void:
+	if _sale.sales != 0:
+		_guide.text = "첫 봉투를 완성했어요!\n남은 반죽은 자유롭게 잘라 보세요. 작업대 밖으로 끌면 버릴 수 있어요."
+	elif _sale.bag != null:
+		_guide.text = "면이 봉투에 담겼어요.\n손님에게 건네기를 눌러 첫 판매를 마쳐 보세요."
+	elif _feed_frames_left > 0 or _cutting.moving() or _sheet_mesh.grid.resting:
+		_guide.text = "반죽을 내려놓고 있어요. 잠깐 기다려 주세요."
+	elif (
+		_holding
+		or _folding
+		or _cutting.busy()
+		or ((_cranking or _dialing) and not _roller.loaded and not _is_laid_out())
+	):
+		_guide.text = "마우스를 놓으면 다음 동작을 할 수 있어요."
+	elif _is_laid_out():
+		_guide.text = Guide.cutting(_cutting, _knife_button.button_pressed)
+	else:
+		_guide.text = Guide.rolling(_roller)
+		if not _turn_button.disabled:
+			_guide.text += "\n너비를 바꾸고 싶으면 90° 돌리기를 써 보세요."
