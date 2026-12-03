@@ -11,9 +11,11 @@ func run(tree: SceneTree) -> void:
 	_independent_assessment()
 	_sale_once()
 	_free_bag_boundary()
+	_named_bag()
 	await _piece_transfer(tree)
 	_ruler_scale()
 	await _play_sale(tree)
+	await _named_play_sale(tree)
 	await _selection_outline(tree)
 	await _rolled_sheet_sale(tree)
 	await _review_cases(tree)
@@ -133,6 +135,63 @@ func _free_bag_boundary() -> void:
 	expect(not bag.pack(sheet) and not bag.buy_dough(), "the completed sale cannot take more dough")
 
 
+func _named_bag() -> void:
+	var bag := SaleModel.FreeSale.new()
+	var boundary := SheetModel.create(1, 20, 0.005, 0.0006, 1.0, 1.0)
+	var short := SheetModel.create(1, 19, 0.005, 0.0012, 1.0, 1.0)
+	expect(bag.pack_reason(boundary, "리본") == "", "5 cm² is included")
+	expect(bag.pack_reason(short, "리본") == "piece_area", "thickness cannot offset small area")
+	var rounded := SheetModel.create(4, 6, 0.005, 0.001, 1.0, 1.0)
+	for index in [0, 3, 4, 20, 23]:
+		rounded.clear_cell(index)
+	expect(bag.pack_reason(rounded, "리본") == "piece_area", "empty corners contribute no area")
+	var reference := SheetModel.create(10, 40, 0.005, 0.004, 1.0, 1.0)
+	expect(bag.pack(reference), "first piece defines the reference before the player types a name")
+	expect(bag.product == null and not bag.deliver("리본"), "underweight bag creates no product")
+	var thin := SheetModel.create(10, 40, 0.005, 0.003, 1.0, 1.0)
+	expect(not bag.pack(thin, "리본"), "named bag refuses a different thickness")
+	var stub := SheetModel.create(10, 18, 0.005, 0.004, 1.0, 1.0)
+	expect(
+		not bag.pack(stub, "리본"), "named bag refuses a much shorter piece above the area minimum"
+	)
+	var near := SheetModel.create(40, 12, 0.005, 0.0048, 1.0, 1.0)
+	for row in 12:
+		for column in range(16, 20):
+			near.clear_cell(near.index(row, column))
+	expect(bag.pack_reason(near, "리본") == "", "rotation and inclusive width, thickness and outline")
+	for row in 12:
+		near.clear_cell(near.index(row, 20))
+	expect(not bag.pack(near, "리본"), "different outline is refused despite equal bounds")
+	expect(is_equal_approx(bag.packed_grams, 40.0), "refusal leaves packed weight unchanged")
+	var similar_shape := SheetModel.create(40, 12, 0.005, 0.0048, 1.0, 1.0)
+	expect(bag.pack(similar_shape), "a different but compatible piece fills the unnamed bag")
+	var full_width_space := String.chr(0x3000)
+	var nonbreaking_space := String.chr(0x00A0)
+	var entered_name := full_width_space + " 일요일 리본 " + nonbreaking_space
+	expect(bag.product == null and bag.deliver(entered_name), "delivery registers a late name")
+	expect(bag.product != null, "completed named sale creates a product")
+	if bag.product != null:
+		expect(bag.product.name == "일요일 리본", "name retains internal whitespace")
+		expect(is_equal_approx(bag.product.reference.width, 0.05), "record keeps width")
+		expect(is_equal_approx(bag.product.reference.length, 0.20), "record keeps length")
+		expect(
+			is_equal_approx(bag.product.reference.mean_thickness, 0.004), "record keeps thickness"
+		)
+		expect(is_equal_approx(bag.product.reference.coverage, 1.0), "record keeps outline")
+	expect(not bag.deliver("다른 면"), "product delivery remains one-time")
+
+	var mixed := SaleModel.FreeSale.new()
+	expect(
+		mixed.pack(short) and mixed.pack(reference) and mixed.pack(reference),
+		"anonymous may mix cuts"
+	)
+	expect(not mixed.can_deliver("리본"), "a mixed bag cannot be named after packing")
+	expect(
+		mixed.deliver(full_width_space + nonbreaking_space) and mixed.product == null,
+		"Unicode whitespace sells the same bag anonymously"
+	)
+
+
 func _piece_transfer(tree: SceneTree) -> void:
 	var place := CuttingPlace.new()
 	place.bench = Rect2(-0.5, -0.5, 1.0, 1.0)
@@ -213,6 +272,99 @@ func _play_sale(tree: SceneTree) -> void:
 	)
 	scene.queue_free()
 	await tree.process_frame
+
+
+func _named_play_sale(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var name_field := scene.find_child("ProductName", true, false) as LineEdit
+	expect(
+		name_field != null and not name_field.visible, "name field is hidden during lasagna orders"
+	)
+	if name_field == null:
+		scene.queue_free()
+		await tree.process_frame
+		return
+	scene._second_order = true
+	scene._sale.sales = 1
+	scene._refresh_sale()
+	expect(name_field.visible and name_field.editable, "name field opens in free sale")
+	await tree.process_frame
+	_click(tree, name_field)
+	var typed_name := "  Sunday ribbon  "
+	for index in typed_name.length():
+		var key := InputEventKey.new()
+		key.pressed = true
+		key.unicode = typed_name.unicode_at(index)
+		tree.root.push_input(key, true)
+	expect(name_field.text == typed_name, "the game's input enters the name in the field")
+	var place: CuttingPlace = scene._cutting
+	var bad := place._add_piece(SheetModel.create(1, 10, 0.005, 0.001, 1.0, 1.0), Vector3.ZERO)
+	place.selected = bad
+	expect(
+		not scene._pack_selected() and place.pieces.has(bad), "named refusal retains selected cut"
+	)
+	expect(scene._result.text.contains("5 cm²"), "named refusal tells the player the minimum")
+	var good := place._add_piece(SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO)
+	place.selected = good
+	expect(scene._pack_selected(), "named bag takes a qualifying cut")
+	await tree.process_frame
+	expect(tree.root.get_visible_rect().encloses(name_field.get_global_rect()), "name field fits")
+	var button: Button = scene._deliver_button
+	expect(tree.root.get_visible_rect().encloses(button.get_global_rect()), "named delivery fits")
+	_click(tree, button)
+	var bag := scene._free_sale
+	expect(
+		bag.product != null and bag.product.name == "Sunday ribbon", "scene records the typed name"
+	)
+	expect(
+		not name_field.editable and scene._result.text.contains("이름"), "scene confirms registration"
+	)
+	expect(not scene._next_order_button.visible, "registration does not announce a reorder")
+	scene._reset()
+	bag = scene._free_sale
+	expect(bag.product == null and name_field.text.is_empty(), "restart clears product and name")
+
+	scene._second_order = true
+	scene._sale.sales = 1
+	var small_piece := SheetModel.create(1, 10, 0.005, 0.001, 1.0, 1.0)
+	var large_piece := SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0)
+	expect(bag.pack(small_piece) and bag.pack(large_piece), "fixture fills a mixed anonymous bag")
+	scene._refresh_sale()
+	await tree.process_frame
+	_click(tree, name_field)
+	var key := InputEventKey.new()
+	key.pressed = true
+	key.unicode = "x".unicode_at(0)
+	tree.root.push_input(key, true)
+	await tree.process_frame
+	expect(button.disabled and scene._result.text.contains("이름을 비워"), "mixed bag explains recovery")
+	var viewport := tree.root.get_visible_rect()
+	expect(viewport.encloses(name_field.get_global_rect()), "mixed bag recovery field fits")
+	expect(viewport.encloses(button.get_global_rect()), "mixed bag delivery button fits")
+	key = InputEventKey.new()
+	key.pressed = true
+	key.keycode = KEY_BACKSPACE
+	tree.root.push_input(key, true)
+	expect(
+		name_field.text.is_empty() and not button.disabled, "clearing the name restores delivery"
+	)
+	_click(tree, button)
+	expect(bag.revenue == 5 and bag.product == null, "recovered bag sells anonymously")
+	scene.queue_free()
+	await tree.process_frame
+
+
+func _click(tree: SceneTree, control: Control) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = control.get_global_rect().get_center()
+	event.pressed = true
+	tree.root.push_input(event, true)
+	event.pressed = false
+	tree.root.push_input(event, true)
 
 
 func _selection_outline(tree: SceneTree) -> void:

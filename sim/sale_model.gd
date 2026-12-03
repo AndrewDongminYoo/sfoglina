@@ -99,6 +99,43 @@ func reset() -> void:
 	sales = 0
 
 
+class PieceProfile:
+	extends RefCounted
+
+	var area: float
+	var coverage: float
+	var length: float
+	var mean_thickness: float
+	var width: float
+
+	func _init(sheet: SheetModel) -> void:
+		var cells := 0
+		var thickness := 0.0
+		for index in sheet.present.size():
+			if sheet.present[index] != 0:
+				cells += 1
+				thickness += sheet.thickness[index]
+		var bounds := SaleModel.footprint(sheet).size
+		var across := bounds.x * sheet.cell_width
+		var along := bounds.y * sheet.cell_length
+		area = cells * sheet.cell_width * sheet.cell_length
+		coverage = float(cells) / float(bounds.x * bounds.y)
+		length = maxf(across, along)
+		mean_thickness = thickness / cells
+		width = minf(across, along)
+
+
+class NamedProduct:
+	extends RefCounted
+
+	var name: String
+	var reference: PieceProfile
+
+	func _init(product_name: String, profile: PieceProfile) -> void:
+		name = product_name
+		reference = profile
+
+
 class FreeSale:
 	extends RefCounted
 
@@ -107,13 +144,26 @@ class FreeSale:
 	## At 1.00 g/cm³, a cubic meter of dough weighs one million grams.
 	const GRAMS_PER_CUBIC_METER := 1_000_000.0
 	const MINIMUM_GRAMS := 80.0
+	const MINIMUM_NAMED_AREA := 0.0005  # 5 cm² in square meters.
+	const COVERAGE_TOLERANCE := 0.10
+	const DIMENSION_TOLERANCE := 0.20
+
+	static var _edge_whitespace := RegEx.create_from_string(
+		"\\A\\p{White_Space}+|\\p{White_Space}+\\z"
+	)
 
 	var expenses := 0
 	var packed_grams := 0.0
+	var product: NamedProduct
 	var revenue := 0
+	var _bag_can_be_named := true
+	var _reference: PieceProfile
 
 	static func grams(sheet: SheetModel) -> float:
 		return sheet.volume() * GRAMS_PER_CUBIC_METER
+
+	static func normalized_name(value: String) -> String:
+		return _edge_whitespace.sub(value, "", true)
 
 	func buy_dough() -> bool:
 		if revenue != 0:
@@ -121,21 +171,74 @@ class FreeSale:
 		expenses += DOUGH_COST
 		return true
 
-	func pack(sheet: SheetModel) -> bool:
-		if revenue != 0 or SaleModel._quality_reason(sheet) != "":
+	func pack_reason(sheet: SheetModel, product_name: String = "") -> String:
+		var reason := _sale_piece_reason(sheet)
+		if reason != "" or normalized_name(product_name).is_empty():
+			return reason
+		if not _bag_can_be_named:
+			return "mixed_bag"
+		return _named_piece_reason(PieceProfile.new(sheet))
+
+	func pack(sheet: SheetModel, product_name: String = "") -> bool:
+		if _sale_piece_reason(sheet) != "":
 			return false
-		var weight := grams(sheet)
-		if not is_finite(weight) or weight <= 0.0:
+		var named := not normalized_name(product_name).is_empty()
+		if named and not _bag_can_be_named:
 			return false
-		packed_grams += weight
+		if _bag_can_be_named:
+			var profile := PieceProfile.new(sheet)
+			var reason := _named_piece_reason(profile)
+			if named and reason != "":
+				return false
+			_bag_can_be_named = reason == ""
+			if _bag_can_be_named and _reference == null:
+				_reference = profile
+		packed_grams += grams(sheet)
 		return true
 
-	func can_deliver() -> bool:
-		# Cell thickness is stored with single precision.
-		return revenue == 0 and packed_grams >= MINIMUM_GRAMS - 0.00001
+	func can_name_bag() -> bool:
+		return _bag_can_be_named
 
-	func deliver() -> bool:
-		if not can_deliver():
+	func can_deliver(product_name: String = "") -> bool:
+		# Cell thickness is stored with single precision.
+		return (
+			revenue == 0
+			and packed_grams >= MINIMUM_GRAMS - 0.00001
+			and (normalized_name(product_name).is_empty() or _bag_can_be_named)
+		)
+
+	func deliver(product_name: String = "") -> bool:
+		if not can_deliver(product_name):
 			return false
+		var name := normalized_name(product_name)
+		if not name.is_empty():
+			product = NamedProduct.new(name, _reference)
 		revenue = BAG_PRICE
 		return true
+
+	func _sale_piece_reason(sheet: SheetModel) -> String:
+		if revenue != 0:
+			return "closed"
+		var reason := SaleModel._quality_reason(sheet)
+		if reason != "":
+			return reason
+		var weight := grams(sheet)
+		return "" if is_finite(weight) and weight > 0.0 else "empty"
+
+	func _named_piece_reason(profile: PieceProfile) -> String:
+		if profile.area < MINIMUM_NAMED_AREA - 1e-12:
+			return "piece_area"
+		if _reference == null:
+			return ""
+		if not (
+			_within_dimension(profile.width, _reference.width)
+			and _within_dimension(profile.length, _reference.length)
+			and _within_dimension(profile.mean_thickness, _reference.mean_thickness)
+			and absf(profile.coverage - _reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
+		):
+			return "different_shape"
+		return ""
+
+	static func _within_dimension(value: float, expected: float) -> bool:
+		# Allow roundoff from cell dimensions and single-precision thickness.
+		return absf(value - expected) <= expected * DIMENSION_TOLERANCE + 1e-9

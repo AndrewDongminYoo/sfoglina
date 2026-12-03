@@ -4,9 +4,12 @@ const Counter := preload("res://presentation/sale_counter.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
 const REASONS := {
 	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
+	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
 	"empty": "포장할 면을 골라 주세요.",
 	"layers": "반죽의 층이 붙지 않았어요.",
+	"mixed_bag": "상품 기준에 맞지 않는 조각이 있어요. 이름을 비워 자유 판매를 계속해 주세요.",
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
+	"piece_area": "이름을 붙일 봉투에는 5 cm² 이상인 조각을 담아 주세요.",
 	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
 	"size": "24~25 × 5.5~8 cm 정도의 면이 필요해요.",
 	"thickness": "두께가 1 mm보다 얇아야 해요.",
@@ -23,6 +26,7 @@ var _retry_order_button := Button.new()
 var _fold_button := Button.new()
 var _result := Label.new()
 var _order := Label.new()
+var _product_name := LineEdit.new()
 var _selection := Label.new()
 var _counter := Counter.new()
 var _measure := MeasuringRuler.new()
@@ -126,6 +130,10 @@ func _build_panel() -> void:
 	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_order.custom_minimum_size.x = 290
 	customer.add_child(_order)
+	_product_name.name = "ProductName"
+	_product_name.placeholder_text = "상품 이름 (선택)"
+	_product_name.text_changed.connect(_product_name_changed)
+	customer.add_child(_product_name)
 	_deliver_button.text = "손님에게 건네기"
 	_deliver_button.pressed.connect(_deliver)
 	customer.add_child(_deliver_button)
@@ -139,6 +147,7 @@ func _reset() -> void:
 	_second_order = false
 	_free_cutting_view = false
 	_free_sale = SaleModel.FreeSale.new()
+	_product_name.clear()
 	_prepare_order()
 
 
@@ -291,16 +300,20 @@ func _pack_selected() -> bool:
 		return false
 	var piece := _cutting.selected
 	var free := _is_free_sale()
-	var assessment := SaleModel.assess(piece.sheet)
-	var reason: String = assessment.quality
-	if not free and reason == "":
-		reason = assessment.order
+	var reason: String
+	if free:
+		reason = _free_sale.pack_reason(piece.sheet, _product_name.text)
+	else:
+		var assessment := SaleModel.assess(piece.sheet)
+		reason = assessment.quality if assessment.quality != "" else assessment.order
 	if reason != "":
 		_result.text = REASONS[reason]
 		return false
 	if not _cutting.take_piece(piece):
 		return false
-	var packed := _free_sale.pack(piece.sheet) if free else _sale.pack(piece.sheet)
+	var packed := (
+		_free_sale.pack(piece.sheet, _product_name.text) if free else _sale.pack(piece.sheet)
+	)
 	if not packed:
 		_cutting.add_child(piece)
 		_cutting.pieces.append(piece)
@@ -314,9 +327,12 @@ func _pack_selected() -> bool:
 
 func _deliver() -> bool:
 	if _is_free_sale():
-		if not _free_sale.deliver():
+		if not _free_sale.deliver(_product_name.text):
 			return false
 		_result.text = "면 한 봉투를 팔았어요."
+		if _free_sale.product != null:
+			_product_name.text = _free_sale.product.name
+			_result.text += "\n상품 이름을 기록했어요."
 		_refresh_sale()
 		return true
 	if not _sale.deliver():
@@ -327,6 +343,17 @@ func _deliver() -> bool:
 	return true
 
 
+func _product_name_changed(new_name: String) -> void:
+	if (
+		not SaleModel.FreeSale.normalized_name(new_name).is_empty()
+		and not _free_sale.can_name_bag()
+	):
+		_result.text = REASONS["mixed_bag"]
+	elif _result.text == REASONS["mixed_bag"]:
+		_result.text = ""
+	_refresh_sale()
+
+
 func _refresh_sale() -> void:
 	_refresh_guide()
 	var piece := _cutting.selected
@@ -335,8 +362,12 @@ func _refresh_sale() -> void:
 	_pack_button.disabled = not _can_pack_selected()
 	_deliver_button.text = ("손님에게 건네기 · %d" % SaleModel.FreeSale.BAG_PRICE if free else "손님에게 건네기")
 	_deliver_button.disabled = (
-		not _free_sale.can_deliver() if free else _sale.bag == null or _sale.sales != 0
+		not _free_sale.can_deliver(_product_name.text)
+		if free
+		else _sale.bag == null or _sale.sales != 0
 	)
+	_product_name.visible = free and (_free_sale.revenue == 0 or _free_sale.product != null)
+	_product_name.editable = _free_sale.revenue == 0
 	_dough_button.visible = free
 	_dough_button.disabled = not _can_buy_dough()
 	_view_button.visible = (
