@@ -2,13 +2,13 @@
 
 Status: the user approved the flow and implementation scope on 2026-12-02.
 This implements the first-order portion of issue #10 using the conditions discussed for issue #6.
-Later orders and reduced guidance remain deferred.
+The 2026-12-03 follow-up below extends the original scope to the second order.
 
 ## Intent
 
 Help a new player finish one bag of lasagna from the existing hand-made lump, then leave the remaining dough available for free cutting.
 Keep drying paused throughout this play session, including the first delivery.
-Do not introduce a second order or activate drying after delivery.
+The original scope ended with the first delivery and kept drying paused after it.
 
 ## Confirmed flow
 
@@ -51,3 +51,17 @@ Follow a bounded real sequence of letter folds and approximately two-setting red
 Confirm that drying remains paused, scraps remain usable, and guidance fits the existing supported viewport.
 Run the project test runner and scoped formatting/lint checks.
 Inspect rendered guidance in the actual scene; automated tests do not establish player enjoyment or user approval.
+
+## 2026-12-03 follow-up
+
+After the first sale, leave the remaining dough on the bench for free cutting and discarding.
+The player can start the next order with one button.
+Tell the player before they use it that starting the next order clears the bench.
+The second order starts with a fresh lump and uses the same lasagna specifications and paused drying.
+Show the order specifications and collapse the contextual action guide by default.
+Let the player open or close that guide at any point while the second order is active.
+After the second sale, leave the scraps available for free cutting again.
+The existing reset starts a new first order with the action guide visible.
+
+Verify that the knife still works after the first delivery, then use pointer input to start the second order and open and close its guide.
+Check that the guide follows the current dough, the second bag can be delivered once, and reset restores the first order.
