@@ -33,7 +33,7 @@ The existing cutting design remains the source for knife behavior: [cutting desi
 - After delivery, leave the scraps on the bench for free cutting and discarding; do not spawn a second customer or named reorder.
 
 The user approved these simplifications in this conversation.
-Issue #7 remains open for the wider quality, free-cut shapes, portion, price, and ingredient-cost decisions.
+The wider rules from issue #7 were settled on 2026-12-03 and are recorded in the [product brief](../../PRODUCT.md#5-주문-판매-이름).
 
 ## Predicate mapping
 
@@ -45,6 +45,8 @@ Rectangular means a filled rectangular cell footprint with no missing corner or 
 Use the actual piece dimensions in either orientation: the long side is approximately 240–250 mm and the short side 55–80 mm.
 Allow 1 mm at dimension boundaries for the existing cross-cut precision; do not apply that tolerance to the strict thickness boundary.
 Keep quality and order suitability as separate results, and never require a pasta name or classification.
+The thickness limit belongs to the lasagna order.
+The known lasagna form comes from the size and outline of the piece.
 The renderer's cosmetic cut gap must not change measured dimensions.
 
 ## Player flow
@@ -53,6 +55,7 @@ The renderer's cosmetic cut gap must not change measured dimensions.
 2. The player uses the shared machine, folding, laying-out, and cutting controls.
 3. With the knife put down, the player selects a resting piece at the cutting place and uses a packaging control.
 4. An invalid piece stays on the bench; a short result explains whether its quality or its dimensions prevent the sale.
+   If both fail, the result explains the quality problem first.
 5. A valid piece moves from the cutting place into one bag and can no longer be cut, discarded, or packaged again.
 6. The player hands the bag to the customer using one delivery control.
 7. The customer acknowledges the sale once; the bag cannot be delivered again, and remaining pieces stay usable.

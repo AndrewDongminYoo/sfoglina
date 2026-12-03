@@ -1,5 +1,7 @@
 extends RefCounted
 
+const RETRY_ORDER_LABEL := "이번 주문 다시 만들기"
+
 
 ## Guidance reads the live models; it never advances a separate tutorial counter.
 static func rolling(roller: RollerModel) -> String:
@@ -18,7 +20,7 @@ static func rolling(roller: RollerModel) -> String:
 	if not mixed or not _rectangular(sheet):
 		var reason := "색이 고르게 섞였어요. 둥근 모서리도 정리해 볼까요?" if mixed else "밀가루 색이 아직 남아 있어요."
 		return reason + "\n세 겹 접기를 누르고, 넓은 간격에서 다시 넣어 밀어 주세요."
-	if sheet.thickest() < 0.001:
+	if sheet.thickest() < SaleModel.LASAGNA_THICKNESS_LIMIT:
 		return "색이 고르고 모양도 반듯해졌어요. 두께도 준비됐어요.\n펼치기를 눌러 자를 자리에 놓아 주세요."
 	return _thinning(roller)
 
@@ -43,14 +45,16 @@ static func _thinning(roller: RollerModel) -> String:
 	return "다시 넣기를 누르고 크랭크를 돌려 주세요.\n한 번에 두 단계 정도씩, 1 mm보다 얇아질 때까지 밀어요."
 
 
-static func cutting(place: CuttingPlace, knife: bool) -> String:
+static func cutting(place: CuttingPlace, knife: bool, can_feed_again: bool) -> String:
 	if not place.has_pieces():
-		return "작업대에 남은 반죽이 없어요.\n처음부터 눌러 새 반죽으로 시작해 보세요."
+		return "작업대에 남은 반죽이 없어요.\n%s를 눌러 새 반죽을 꺼내 보세요." % RETRY_ORDER_LABEL
 	var usable := false
 	for piece in place.pieces:
 		usable = usable or _can_cut_to_order(piece.sheet)
 	if not usable:
-		return "남은 면은 상태나 크기가 주문에 맞지 않아요.\n처음부터 눌러 새 반죽으로 다시 만들어 보세요."
+		if can_feed_again:
+			return "아직 자르지 않은 면이에요.\n다시 넣기를 눌러 롤러에서 반죽을 더 다듬어 보세요."
+		return "남은 면은 주문에 맞지 않아요.\n%s를 눌러 새 반죽을 꺼내 보세요." % RETRY_ORDER_LABEL
 	var selected := place.selected
 	if is_instance_valid(selected) and place.pieces.has(selected):
 		var assessment := SaleModel.assess(selected.sheet)
@@ -65,7 +69,8 @@ static func cutting(place: CuttingPlace, knife: bool) -> String:
 
 
 static func _can_cut_to_order(sheet: SheetModel) -> bool:
-	if SaleModel.assess(sheet).quality != "":
+	var assessment := SaleModel.assess(sheet)
+	if assessment.quality != "" or assessment.order == "thickness":
 		return false
 	var bounds := SaleModel.footprint(sheet)
 	var width := bounds.size.x * sheet.cell_width

@@ -10,6 +10,7 @@ func run(tree: SceneTree) -> void:
 	await _cutting_states(tree)
 	await _recovery_states(tree)
 	await _guidance_layout(tree)
+	await _reuse_first_sheet(tree)
 	await _guided_sale(tree)
 
 
@@ -107,7 +108,7 @@ func _cutting_states(tree: SceneTree) -> void:
 	Actions.settle(scene)
 	expect(_message(scene).contains("칼"), "layout introduces cutting")
 	scene._cutting.clear()
-	expect(_message(scene).contains("처음부터"), "no remaining dough offers a real recovery")
+	expect(_message(scene).contains("이번 주문 다시 만들기"), "no remaining dough offers a real recovery")
 	var sheet := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
 	var piece: SheetMesh = scene._cutting._add_piece(sheet, Vector3.ZERO)
 	scene._cutting.press(Vector2.ZERO, false)
@@ -120,14 +121,23 @@ func _cutting_states(tree: SceneTree) -> void:
 	scene._knife_button.set_pressed_no_signal(false)
 	piece.sheet.kneading[0] = 0.9
 	expect(
-		_message(scene).contains("처음부터"),
+		_message(scene).contains("이번 주문 다시 만들기"),
 		"irreversible early layout does not suggest machine controls"
 	)
 	piece.sheet.kneading[0] = 1.0
 	expect(scene._pack_selected(), "valid piece packages")
+	expect(not scene._retry_order_button.visible, "a packed order cannot be restarted")
 	expect(_message(scene).contains("손님에게 건네기"), "packed bag moves guidance to delivery")
 	expect(scene._deliver(), "guided delivery succeeds")
 	expect(_message(scene).contains("자유롭게"), "completed sale releases player to free play")
+	expect(not scene._cutting.has_pieces(), "packing the whole sheet leaves the bench empty")
+	var previous: SheetModel = scene._roller.sheet
+	await tree.process_frame
+	_click(tree, scene._next_order_button.get_global_rect().get_center())
+	expect(
+		scene._second_order and scene._roller.loaded, "empty bench starts the next order with dough"
+	)
+	expect(scene._roller.sheet != previous, "the fallback loads a new sheet")
 	scene.queue_free()
 	await tree.process_frame
 
@@ -141,15 +151,32 @@ func _recovery_states(tree: SceneTree) -> void:
 	thick.cell_length = 0.35 / thick.length_cells
 	_replace(scene, thick)
 	scene._lay_out()
+	expect(scene._feed_again_button.disabled, "return waits for the sheet to finish moving")
 	Actions.settle(scene)
-	expect(
-		_message(scene).contains("처음부터"), "premature layout recovers before selecting or cutting"
-	)
+	expect(_message(scene).contains("다시 넣기"), "premature layout offers return to the rollers")
+	expect(not scene._feed_again_button.disabled, "a whole resting sheet can return to the rollers")
+	if not scene._feed_again_button.disabled:
+		var volume := thick.volume()
+		await tree.process_frame
+		_click(tree, scene._feed_again_button.get_global_rect().get_center())
+		Actions.settle(scene)
+		expect(scene._roller.loaded and scene._roller.sheet == thick, "the same sheet feeds again")
+		expect(is_equal_approx(thick.volume(), volume), "returning the sheet keeps its volume")
+		expect(not scene._cutting.has_pieces(), "return removes the cutting-place copy")
+		_replace(scene, thick)
+		scene._lay_out()
+		Actions.settle(scene)
+	if await _click_order_retry(scene, tree):
+		expect(scene._roller.loaded and scene._roller.sheet != thick, "retry loads fresh dough")
+		expect(not scene._cutting.has_pieces(), "retry clears the unusable sheet")
+		_replace(scene, thick)
+		scene._lay_out()
+		Actions.settle(scene)
 	scene._cutting.clear()
 	var narrow := SheetModel.create(8, 60, 0.005, 0.0008, 1.0, 1.0)
 	var small: SheetMesh = scene._cutting._add_piece(narrow, Vector3.ZERO)
 	scene._cutting._add_piece(narrow, Vector3(0.06, 0, 0))
-	expect(_message(scene).contains("처음부터"), "two 4 cm strips cannot be repaired by more cutting")
+	expect(_message(scene).contains("이번 주문 다시 만들기"), "two 4 cm strips offer a same-order retry")
 	var valid := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
 	scene._cutting._add_piece(valid, Vector3(0.14, 0, 0))
 	scene._cutting.selected = small
@@ -159,7 +186,7 @@ func _recovery_states(tree: SceneTree) -> void:
 	small.sheet.kneading[0] = 0.5
 	var recovery := _message(scene)
 	expect(
-		recovery.contains("다른 면") and not recovery.contains("처음부터"),
+		recovery.contains("다른 면") and not recovery.contains("이번 주문 다시 만들기"),
 		"bad scrap does not discard valid work"
 	)
 	scene.queue_free()
@@ -275,9 +302,10 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 		"next order button fits the small viewport"
 	)
 	var previous: SheetModel = scene._roller.sheet
+	var scraps: Array[SheetMesh] = scene._cutting.pieces.duplicate()
 	_click(tree, next_order.get_global_rect().get_center())
-	expect(scene._roller.sheet != previous and scene._roller.loaded, "next order loads fresh dough")
-	expect(not scene._cutting.has_pieces(), "next order clears the previous order's scraps")
+	expect(scene._roller.sheet == previous and scene._is_laid_out(), "next order keeps the sheet")
+	expect(scene._cutting.pieces == scraps, "next order keeps the previous cuts")
 	expect(
 		scene._sale.bag == null and scene._sale.sales == 0 and not next_order.visible,
 		"new order resets the bag and cannot skip ahead again"
@@ -289,6 +317,7 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 	for frame in 120:
 		scene._physics_process(1.0)
 	expect(scene._roller.sheet.moisture == moisture, "second order does not dry the dough")
+	await _retry_after_small_cut(scene, tree)
 	await tree.process_frame
 	_click(tree, toggle.get_global_rect().get_center())
 	expect(guide.visible and guide.text.contains("시계 방향"), "help reopens on the current action")
@@ -309,9 +338,169 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 	_click(tree, scene._deliver_button.get_global_rect().get_center())
 	expect(scene._sale.sales == 1, "second bag can be delivered through the control")
 	expect(not scene._deliver() and not next_order.visible, "second sale completes once")
+	await _free_sale(scene, tree)
 	scene._reset()
+	expect(
+		(
+			scene._free_sale.expenses == 0
+			and scene._free_sale.revenue == 0
+			and scene._free_sale.packed_grams == 0.0
+		),
+		"full reset clears anonymous bag and accounting"
+	)
 	expect(guide.visible and not toggle.visible, "full reset restores automatic first-order help")
 	expect(_message(scene).contains("시계 방향"), "full reset returns to the initial action")
+
+
+func _retry_after_small_cut(scene: Play, tree: SceneTree) -> void:
+	scene._prepare_order()
+	var sheet := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	_replace(scene, sheet)
+	expect(scene._lay_out(), "second attempt sheet lays out before the cut")
+	Actions.settle(scene)
+	scene._knife_button.set_pressed_no_signal(true)
+	var line: PackedVector2Array = scene._cutting.laid_line(false, 0.035)
+	Actions.cut_line(scene, line[0], line[1])
+	scene._knife_button.set_pressed_no_signal(false)
+	expect(scene._cutting.pieces.size() == 2, "a real cut makes two under-width strips")
+	expect(scene._feed_again_button.disabled, "a cut sheet cannot return to the rollers")
+	if not await _click_order_retry(scene, tree):
+		scene._prepare_order()
+		return
+	expect(scene._second_order and scene._sale.sales == 0, "retry stays on the second order")
+	expect(scene._roller.loaded and not scene._cutting.has_pieces(), "retry clears the cut pieces")
+	expect(not scene._guide.visible, "retry works with second-order guidance hidden")
+
+
+func _reuse_first_sheet(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+	var sheet := SheetModel.create(15, 100, 0.005, 0.0007, 1.0, 1.0)
+	_replace(scene, sheet)
+	expect(scene._lay_out(), "one sheet lays out for both orders")
+	Actions.settle(scene)
+	scene._knife_button.set_pressed_no_signal(true)
+	Actions.across(scene, scene._cutting.pieces[0], 0.25)
+	scene._knife_button.set_pressed_no_signal(false)
+	var cuts: Array[SheetMesh] = scene._cutting.pieces.duplicate()
+	expect(cuts.size() == 2, "one sheet makes two lasagna pieces")
+	if cuts.size() == 2:
+		_click(tree, scene._camera.unproject_position(cuts[0].global_position))
+		expect(scene._pack_selected() and scene._deliver(), "first order uses the first piece")
+		await tree.process_frame
+		_click(tree, scene._next_order_button.get_global_rect().get_center())
+		expect(scene._cutting.pieces.has(cuts[1]), "second piece survives the order transition")
+		if scene._cutting.pieces.has(cuts[1]):
+			_click(tree, scene._camera.unproject_position(cuts[1].global_position))
+			expect(scene._pack_selected() and scene._deliver(), "second order uses the same sheet")
+	scene.queue_free()
+	await tree.process_frame
+
+
+func _click_order_retry(scene: Play, tree: SceneTree) -> bool:
+	var retry := scene.find_child("RetryOrder", true, false) as Button
+	var available := retry != null and retry.visible and not retry.disabled
+	expect(available, "a resting unbagged order offers a retry")
+	if not available:
+		return false
+	await tree.process_frame
+	_click(tree, retry.get_global_rect().get_center())
+	return true
+
+
+func _free_sale(scene: Play, tree: SceneTree) -> void:
+	var supply := scene.find_child("FreeDough", true, false) as Button
+	expect(supply != null and supply.visible, "second delivery opens anonymous sale")
+	if supply == null:
+		return
+	var place: CuttingPlace = scene._cutting
+	var spot := Vector3(-0.04, 0.0, 0.20)
+	var scrap := place._add_piece(_weighted_sheet(0.25), spot)
+	var prior: SheetModel = scene._roller.sheet
+	await tree.process_frame
+	_click(tree, supply.get_global_rect().get_center())
+	expect(
+		scene._roller.loaded and scene._roller.sheet != prior, "fresh dough goes into the roller"
+	)
+	expect(place.pieces.has(scrap), "fresh dough keeps the previous cuts")
+	expect(supply.disabled and scene._order.text.contains("재료비 1"), "dough is charged once")
+	expect(
+		tree.root.get_visible_rect().encloses(supply.get_global_rect()), "supply fits the viewport"
+	)
+	await _front_cut_access(scene, tree)
+
+	_click(tree, scene._camera.unproject_position(scrap.global_position))
+	expect(place.selected == scrap, "old cuts can still be selected with fresh dough in the roller")
+	expect(scene._selection.text.contains("25.0 g"), "selection shows estimated piece weight")
+	await tree.process_frame
+	_click(tree, scene._pack_button.get_global_rect().get_center())
+	expect(not place.pieces.has(scrap), "free packing transfers the selected piece")
+	expect(scene._order.text.contains("25.0"), "packed weight appears in the order panel")
+	expect(scene._deliver_button.disabled and not scene._deliver(), "light bag cannot be delivered")
+
+	var bad := _weighted_sheet(0.12)
+	bad.broken[0] = 1
+	var rejected := place._add_piece(bad, spot)
+	_click(tree, scene._camera.unproject_position(rejected.global_position))
+	expect(not scene._pack_selected(), "free sale rejects damaged dough")
+	expect(place.pieces.has(rejected), "damaged dough stays on the bench")
+	expect(scene._order.text.contains("25.0"), "refusal leaves the bag unchanged")
+	place.take_piece(rejected)
+	rejected.queue_free()
+
+	var second := place._add_piece(_weighted_sheet(0.549), spot)
+	_click(tree, scene._camera.unproject_position(second.global_position))
+	expect(scene._pack_selected(), "a second sound piece joins the same bag")
+	expect(scene._deliver_button.disabled, "79.9 g remains below the threshold")
+	var third := place._add_piece(_weighted_sheet(0.003), spot)
+	_click(tree, scene._camera.unproject_position(third.global_position))
+	expect(scene._pack_selected(), "one more piece reaches the minimum")
+	expect(not scene._deliver_button.disabled, "a bag over 80 g can be delivered")
+	await tree.process_frame
+	_click(tree, scene._deliver_button.get_global_rect().get_center())
+	expect(scene._order.text.contains("판매 수입 5"), "anonymous delivery credits five")
+	expect(not scene._deliver(), "anonymous delivery can only be recorded once")
+
+
+func _front_cut_access(scene: Play, tree: SceneTree) -> void:
+	var place: CuttingPlace = scene._cutting
+	var front := place._add_piece(_weighted_sheet(0.025), Vector3(-0.15, 0.0, 0.55))
+	scene._frame()
+	var view := scene.find_child("FreeBenchView", true, false) as Button
+	expect(view != null and view.visible, "bench view is available while another sheet is active")
+	if view == null:
+		place.take_piece(front)
+		front.queue_free()
+		return
+	await tree.process_frame
+	_click(tree, view.get_global_rect().get_center())
+	_click(tree, scene._camera.unproject_position(front.global_position))
+	expect(place.selected == front, "bench view reaches the front cut outside the roller view")
+	_click(tree, view.get_global_rect().get_center())
+	expect(not scene._viewing_cutting, "the same control returns to the roller")
+
+	_replace(scene, _weighted_sheet(0.25))
+	scene._frame()
+	await tree.process_frame
+	_click(tree, scene._lay_out_button.get_global_rect().get_center())
+	expect(scene._result.text.contains("자리가 부족"), "a full cutting place explains how to recover")
+	expect(
+		scene._viewing_cutting and not scene._is_laid_out(), "blocked layout shows retained cuts"
+	)
+	expect(place.take_piece(front), "the obstructing cut remains available")
+	front.queue_free()
+	_click(tree, scene._lay_out_button.get_global_rect().get_center())
+	Actions.settle(scene)
+	expect(scene._is_laid_out(), "clearing the obstruction lets the same sheet lay out")
+	expect(not scene._result.text.contains("자리가 부족"), "successful layout clears the warning")
+
+
+func _weighted_sheet(length: float) -> SheetModel:
+	var sheet := SheetModel.create(20, 25, 0.005, 0.001, 1.0, 1.0)
+	sheet.cell_length = length / sheet.length_cells
+	return sheet
 
 
 func _click(tree: SceneTree, position: Vector2) -> void:

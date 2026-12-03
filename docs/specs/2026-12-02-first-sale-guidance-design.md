@@ -41,7 +41,7 @@ Implementation decisions:
 - Read actual thickness rather than treating a dial setting or pass count as completion.
 - Prioritize ongoing manipulation, a packed bag, and a completed sale over machine instructions.
 - Distinguish an unchanged gap from an excessive reduction; widening is only appropriate for the latter.
-- Give actionable reset guidance if a player lays out unsuitable dough or discards every piece, since laid-out dough cannot return to the rollers.
+- Give actionable recovery guidance if a player lays out unsuitable dough or discards every piece.
 - Recommend existing controls without disabling alternate valid play.
 
 ## Verification
@@ -65,3 +65,13 @@ The existing reset starts a new first order with the action guide visible.
 
 Verify that the knife still works after the first delivery, then use pointer input to start the second order and open and close its guide.
 Check that the guide follows the current dough, the second bag can be delivered once, and reset restores the first order.
+
+## 2026-12-03 order recovery and leftover reuse
+
+This update supersedes the earlier decision to clear the bench when starting the second order.
+An intact sheet that has settled at the cutting place can return to the rollers.
+The return uses the same sheet, dimensions, and dough state.
+Cutting or discarding the sheet removes that route.
+An unbagged order can be retried after lay-out with fresh dough while keeping the current order and guidance preference.
+Starting the second order keeps the pieces from the first sheet available for that order.
+When no pieces remain, starting the second order loads fresh dough.
