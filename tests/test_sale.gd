@@ -10,6 +10,7 @@ func run(tree: SceneTree) -> void:
 	_quality()
 	_independent_assessment()
 	_sale_once()
+	_free_bag_boundary()
 	await _piece_transfer(tree)
 	_ruler_scale()
 	await _play_sale(tree)
@@ -117,6 +118,19 @@ func _sale_once() -> void:
 	sale.reset()
 	expect(sale.sales == 0 and sale.bag == null, "new session clears bag and sale")
 	expect(sale.pack(_sheet()), "new session accepts a fresh bag")
+
+
+func _free_bag_boundary() -> void:
+	var bag := SaleModel.FreeSale.new()
+	var sheet := SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0)
+	var weight := SaleModel.FreeSale.grams(sheet)
+	expect(is_equal_approx(weight, 80.0), "100 by 200 by 4 mm weighs approximately 80 g")
+	sheet.dry(840.0, false)
+	expect(sheet.mean_moisture() < 1.0, "fixture loses moisture")
+	expect(SaleModel.FreeSale.grams(sheet) == weight, "moisture loss does not change the estimate")
+	expect(bag.pack(sheet) and bag.can_deliver(), "80 g qualifies at the boundary")
+	expect(bag.deliver() and bag.revenue == 5, "a qualifying bag credits the sale price")
+	expect(not bag.pack(sheet) and not bag.buy_dough(), "the completed sale cannot take more dough")
 
 
 func _piece_transfer(tree: SceneTree) -> void:

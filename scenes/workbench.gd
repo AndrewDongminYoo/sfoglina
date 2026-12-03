@@ -167,6 +167,10 @@ func _reset() -> void:
 	_cranking = false
 	_feed_frames_left = 0
 	_clear_cutting()
+	_load_fresh_dough()
+
+
+func _load_fresh_dough() -> void:
 	var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 	_roller = RollerModel.new(sheet)
 	_sheet_mesh.set_sheet(sheet)
@@ -192,6 +196,14 @@ func _is_laid_out() -> bool:
 	return _laid_out.has(_sheet_mesh)
 
 
+func _can_use_cutting_place() -> bool:
+	return _is_laid_out()
+
+
+func _wants_cutting_view() -> bool:
+	return _is_laid_out()
+
+
 ## True when the sheet is out of the machine and free for "Lay out": not in a pass,
 ## not held, not moving, and not folded since the rollers last pressed it.
 func _can_lay_out() -> bool:
@@ -210,8 +222,8 @@ func _can_lay_out() -> bool:
 
 
 ## Move the sheet that is out on the bench to the cutting place and lay it
-## straight. Its mesh by the machine is hidden; the sheet does not go back into the
-## machine. Returns false when the sheet cannot be laid out.
+## straight. Its mesh by the machine is hidden. Scenes can opt in to returning
+## the intact sheet. Returns false when the sheet cannot be laid out.
 func _lay_out() -> bool:
 	if not _can_lay_out() or not _cutting.lay_out(_sheet_mesh):
 		return false
@@ -303,17 +315,7 @@ func _turn() -> bool:
 ## machine. Then row 0 goes in, and the layers under the top one stay in the stack
 ## behind the machine until the crank pulls them in (see SagGrid.feed()).
 func _feed_again() -> void:
-	if (
-		_roller.loaded
-		or _roller.in_pass()
-		or _holding
-		or _folding
-		or _cranking
-		or _dialing
-		or _feed_frames_left > 0
-		or _sheet_mesh.grid.resting
-		or _is_laid_out()
-	):
+	if not _can_feed_again() or (_is_laid_out() and not _return_laid_sheet()):
 		return
 	var grid := _sheet_mesh.grid
 	_feed_from = grid.position.duplicate()
@@ -334,6 +336,45 @@ func _feed_again() -> void:
 	grid.position = _feed_from.duplicate()
 	_feed_frames_left = FEED_AGAIN_FRAMES
 	_place_sheet()
+
+
+func _can_feed_again() -> bool:
+	if (
+		_roller.loaded
+		or _roller.in_pass()
+		or _holding
+		or _folding
+		or _cranking
+		or _dialing
+		or _feed_frames_left > 0
+	):
+		return false
+	return _laid_sheet_to_feed() != null if _is_laid_out() else not _sheet_mesh.grid.resting
+
+
+func _laid_sheet_to_feed() -> SheetMesh:
+	return null
+
+
+func _return_laid_sheet() -> bool:
+	var piece := _laid_sheet_to_feed()
+	if piece == null:
+		return false
+	var cutting_transform := piece.global_transform
+	if not _cutting.take_piece(piece):
+		return false
+	_sheet_mesh.set_sheet(piece.sheet)
+	for i in piece.grid.position.size():
+		_sheet_mesh.grid.position[i] = _sheet_mesh.to_local(
+			cutting_transform * piece.grid.position[i]
+		)
+	_sheet_mesh.redraw()
+	_laid_out.erase(_sheet_mesh)
+	_sheet_mesh.show()
+	_knife_button.set_pressed_no_signal(false)
+	_cutting.hover(Vector2.INF, false)
+	piece.queue_free()
+	return true
 
 
 ## Point `p` of the stack turned by `angle` about _feed_axis, over toward the back
@@ -409,15 +450,7 @@ func _place_sheet() -> void:
 	_rig.set_crank_angle(_roller.turned, _camera)
 	_rig.set_dial_angle(_roller.dial * RollerModel.DIAL_STEP_ANGLE)
 	var laid_out := _is_laid_out()
-	_feed_again_button.disabled = (
-		_roller.loaded
-		or _roller.in_pass()
-		or _holding
-		or _folding
-		or _feed_frames_left > 0
-		or _sheet_mesh.grid.resting
-		or laid_out
-	)
+	_feed_again_button.disabled = not _can_feed_again()
 	var sheet := _sheet_mesh.sheet
 	_letter_fold_button.disabled = (
 		_roller.in_pass() or _holding or _feed_frames_left > 0 or sheet.length_cells < 3 or laid_out
@@ -430,11 +463,12 @@ func _place_sheet() -> void:
 		or sheet.length() > RollerModel.ROLLER_WIDTH * (1.0 + 1e-6)
 		or laid_out
 	)
-	if laid_out != _viewing_cutting:
-		_viewing_cutting = laid_out
-		_aim(CUTTING_VIEW if laid_out else MACHINE_VIEW)
+	var cutting_view := _wants_cutting_view()
+	if cutting_view != _viewing_cutting:
+		_viewing_cutting = cutting_view
+		_aim(CUTTING_VIEW if cutting_view else MACHINE_VIEW)
 	_lay_out_button.disabled = not _can_lay_out()
-	_knife_button.disabled = not (laid_out and _cutting.has_pieces())
+	_knife_button.disabled = not (_can_use_cutting_place() and _cutting.has_pieces())
 	if _knife_button.disabled:
 		_knife_button.set_pressed_no_signal(false)
 	_update_roller_label()
@@ -499,7 +533,7 @@ func _press(screen_position: Vector2) -> void:
 		_dialing = true
 		_gesture_mouse = screen_position
 	elif (
-		_is_laid_out()
+		_can_use_cutting_place()
 		and _cutting.press(_bench_point(screen_position), _knife_button.button_pressed)
 	):
 		_place_sheet()

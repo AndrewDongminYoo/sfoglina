@@ -30,7 +30,7 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
 `build_assets.sh` rebuilds `assets/pasta_machine.glb` from `tools/blender/pasta_machine.py` with the Blender version in `.blender-version`. The `.glb` is committed so that CI does not need Blender; change the script and rebuild, and do not edit the `.glb`.
 
-## Play the first two orders
+## Play the first two orders and free sale
 
 Run the project with F5, or run `scenes/play.tscn` directly.
 Contextual guidance follows the current dough from the hand-made lump through folding, thinning, cutting, packaging, and delivery.
@@ -38,12 +38,20 @@ It recommends actions without enforcing a pass count or dial sequence.
 Drying stays paused for both orders.
 The scene shares the machine and cutting controls with experiment 1 through `scenes/workbench.gd`.
 Roll, fold, lay out, and cut the sheet when needed; with the knife put down, click a piece to select it.
+After a whole sheet has settled at the cutting place, use 다시 넣기 to return it to the rollers before cutting.
+Use 이번 주문 다시 만들기 to clear the current attempt and load fresh dough while keeping your place in the order sequence.
 An outline marks the selected piece, with a 30 cm ruler beside the group; the cutting ruler also has centimeter markings.
 Use 선택한 면 봉투에 담기 to package the selected sheet and 손님에게 건네기 to complete the current sale.
 A refused piece remains on the bench with a reason.
 Keep cutting the remaining dough after a sale.
-After the first sale, 다음 주문 clears the bench and starts another lasagna order with fresh dough.
+After the first sale, 다음 주문 opens another lasagna order and keeps the remaining cuts.
+If the cutting place is empty, it loads fresh dough.
 Use 동작 안내 보기 to reopen the contextual guide during the second order.
+After the second delivery, select and pack sound cuts to fill one anonymous bag.
+The counter shows the bag weight and the sale accounts.
+Use 새 반죽 꺼내기 to load another lump while keeping cuts already on the bench.
+Use 작업대 보기 to reach cuts while another sheet is at the rollers, then 롤러 보기 to return.
+The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
 처음부터 resets both the workbench and the sale.
 Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.

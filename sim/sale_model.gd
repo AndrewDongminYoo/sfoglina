@@ -97,3 +97,45 @@ func deliver() -> bool:
 func reset() -> void:
 	bag = null
 	sales = 0
+
+
+class FreeSale:
+	extends RefCounted
+
+	const BAG_PRICE := 5
+	const DOUGH_COST := 1
+	## At 1.00 g/cm³, a cubic meter of dough weighs one million grams.
+	const GRAMS_PER_CUBIC_METER := 1_000_000.0
+	const MINIMUM_GRAMS := 80.0
+
+	var expenses := 0
+	var packed_grams := 0.0
+	var revenue := 0
+
+	static func grams(sheet: SheetModel) -> float:
+		return sheet.volume() * GRAMS_PER_CUBIC_METER
+
+	func buy_dough() -> bool:
+		if revenue != 0:
+			return false
+		expenses += DOUGH_COST
+		return true
+
+	func pack(sheet: SheetModel) -> bool:
+		if revenue != 0 or SaleModel._quality_reason(sheet) != "":
+			return false
+		var weight := grams(sheet)
+		if not is_finite(weight) or weight <= 0.0:
+			return false
+		packed_grams += weight
+		return true
+
+	func can_deliver() -> bool:
+		# Cell thickness is stored with single precision.
+		return revenue == 0 and packed_grams >= MINIMUM_GRAMS - 0.00001
+
+	func deliver() -> bool:
+		if not can_deliver():
+			return false
+		revenue = BAG_PRICE
+		return true

@@ -13,9 +13,13 @@ const REASONS := {
 }
 
 var _sale := SaleModel.new()
+var _free_sale := SaleModel.FreeSale.new()
+var _dough_button := Button.new()
+var _view_button := Button.new()
 var _pack_button := Button.new()
 var _deliver_button := Button.new()
 var _next_order_button := Button.new()
+var _retry_order_button := Button.new()
 var _fold_button := Button.new()
 var _result := Label.new()
 var _order := Label.new()
@@ -26,6 +30,7 @@ var _outline := MeshInstance3D.new()
 var _guide := Label.new()
 var _guide_button := Button.new()
 var _second_order := false
+var _free_cutting_view := false
 
 
 func _build_world() -> void:
@@ -81,6 +86,13 @@ func _build_panel() -> void:
 	controls.add_child(_lay_out_button)
 	_knife_button.text = "칼"
 	controls.add_child(_knife_button)
+	_dough_button.name = "FreeDough"
+	_dough_button.text = "새 반죽 꺼내기 · %d" % SaleModel.FreeSale.DOUGH_COST
+	_dough_button.pressed.connect(_buy_dough)
+	controls.add_child(_dough_button)
+	_view_button.name = "FreeBenchView"
+	_view_button.pressed.connect(_toggle_free_view)
+	controls.add_child(_view_button)
 	_guide_button.name = "OrderGuideToggle"
 	_guide_button.toggle_mode = true
 	_guide_button.toggled.connect(_refresh_guide.unbind(1))
@@ -97,6 +109,11 @@ func _build_panel() -> void:
 	_result.custom_minimum_size.x = 280
 	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.add_child(_result)
+	_retry_order_button.name = "RetryOrder"
+	_retry_order_button.text = Guide.RETRY_ORDER_LABEL
+	_retry_order_button.tooltip_text = "작업대의 면을 치우고 이번 주문을 새 반죽으로 시작해요."
+	_retry_order_button.pressed.connect(_retry_order)
+	controls.add_child(_retry_order_button)
 	var reset := Button.new()
 	reset.text = "처음부터"
 	reset.pressed.connect(_reset)
@@ -120,25 +137,112 @@ func _build_panel() -> void:
 
 func _reset() -> void:
 	_second_order = false
+	_free_cutting_view = false
+	_free_sale = SaleModel.FreeSale.new()
 	_prepare_order()
+
+
+func _is_free_sale() -> bool:
+	return _second_order and _sale.sales != 0
+
+
+func _can_use_cutting_place() -> bool:
+	return _is_free_sale() or super._can_use_cutting_place()
+
+
+func _wants_cutting_view() -> bool:
+	return _free_cutting_view or super._wants_cutting_view()
+
+
+func _can_switch_view() -> bool:
+	return not (_cutting.busy() or _cutting.moving() or _feed_frames_left > 0)
+
+
+func _toggle_free_view() -> void:
+	if not _view_button.visible or not _can_switch_view():
+		return
+	_free_cutting_view = not _free_cutting_view
+	if not _free_cutting_view:
+		_put_down_knife()
+	_place_sheet()
+
+
+func _put_down_knife() -> void:
+	_knife_button.set_pressed_no_signal(false)
+	_cutting.hover(Vector2.INF, false)
+
+
+func _can_buy_dough() -> bool:
+	return (
+		_is_free_sale()
+		and _free_sale.revenue == 0
+		and _is_laid_out()
+		and not _cutting.busy()
+		and not _cutting.moving()
+	)
+
+
+func _buy_dough() -> void:
+	if not _can_buy_dough() or not _free_sale.buy_dough():
+		return
+	_laid_out.erase(_sheet_mesh)
+	_sheet_mesh.show()
+	_free_cutting_view = false
+	_put_down_knife()
+	_result.text = "새 반죽을 롤러에 넣었어요."
+	_load_fresh_dough()
 
 
 func _start_next_order() -> void:
 	if _second_order or _sale.sales == 0 or _cutting.busy() or _cutting.moving():
 		return
 	_second_order = true
-	_prepare_order()
+	if not _cutting.has_pieces():
+		_prepare_order()
+		return
+	_clear_order_sale(false)
+	_put_down_knife()
+	_refresh_sale()
 
 
-func _prepare_order() -> void:
+func _clear_order_sale(guide_open: bool) -> void:
 	_sale.reset()
 	_result.text = ""
-	_guide_button.set_pressed_no_signal(false)
+	_guide_button.set_pressed_no_signal(guide_open)
+
+
+func _prepare_order(guide_open := false) -> void:
+	_clear_order_sale(guide_open)
 	_release()
 	_dialing = false
 	_settle_frames_left = 0
 	super._reset()
 	_refresh_sale()
+
+
+func _order_can_be_retried() -> bool:
+	return _is_laid_out() and _sale.sales == 0 and _sale.bag == null
+
+
+func _retry_order() -> void:
+	if _order_can_be_retried() and not _cutting.busy() and not _cutting.moving():
+		_prepare_order(_guide_button.button_pressed)
+
+
+func _laid_sheet_to_feed() -> SheetMesh:
+	if _cutting.busy() or _cutting.moving():
+		return null
+	for piece in _cutting.pieces:
+		if piece.sheet == _sheet_mesh.sheet:
+			return piece
+	return null
+
+
+func _feed_again() -> void:
+	var returning := _is_laid_out()
+	super._feed_again()
+	if returning and not _is_laid_out():
+		_result.text = ""
 
 
 func _place_sheet() -> void:
@@ -149,25 +253,55 @@ func _place_sheet() -> void:
 	_refresh_sale()
 
 
-func _pack_selected() -> bool:
+func _lay_out() -> bool:
+	if super._lay_out():
+		if _is_free_sale():
+			_free_cutting_view = false
+			_result.text = ""
+		return true
+	if _is_free_sale() and _can_lay_out():
+		_free_cutting_view = true
+		_put_down_knife()
+		_result.text = "펼칠 자리가 부족해요. "
+		if _free_sale.revenue == 0:
+			_result.text += "남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
+		else:
+			_result.text += "남은 면을 작업대 밖으로 끌어 치워 주세요."
+		_place_sheet()
+	return false
+
+
+func _can_pack_selected() -> bool:
 	var piece := _cutting.selected
-	if (
-		_sale.bag != null
-		or _sale.sales != 0
-		or _cutting.busy()
-		or _cutting.moving()
-		or not is_instance_valid(piece)
-		or _knife_button.button_pressed
-	):
+	var closed := (
+		_free_sale.revenue != 0 if _is_free_sale() else _sale.bag != null or _sale.sales != 0
+	)
+	return (
+		not closed
+		and not _cutting.busy()
+		and not _cutting.moving()
+		and is_instance_valid(piece)
+		and _cutting.pieces.has(piece)
+		and not _knife_button.button_pressed
+	)
+
+
+func _pack_selected() -> bool:
+	if not _can_pack_selected():
 		return false
+	var piece := _cutting.selected
+	var free := _is_free_sale()
 	var assessment := SaleModel.assess(piece.sheet)
-	if not assessment.accepted:
-		var reason: String = assessment.quality if assessment.quality != "" else assessment.order
+	var reason: String = assessment.quality
+	if not free and reason == "":
+		reason = assessment.order
+	if reason != "":
 		_result.text = REASONS[reason]
 		return false
 	if not _cutting.take_piece(piece):
 		return false
-	if not _sale.pack(piece.sheet):
+	var packed := _free_sale.pack(piece.sheet) if free else _sale.pack(piece.sheet)
+	if not packed:
 		_cutting.add_child(piece)
 		_cutting.pieces.append(piece)
 		_cutting.selected = piece
@@ -179,10 +313,16 @@ func _pack_selected() -> bool:
 
 
 func _deliver() -> bool:
+	if _is_free_sale():
+		if not _free_sale.deliver():
+			return false
+		_result.text = "면 한 봉투를 팔았어요."
+		_refresh_sale()
+		return true
 	if not _sale.deliver():
 		return false
 	_result.text = "판매를 마쳤어요.\n"
-	_result.text += ("남은 반죽은 자유롭게 잘라 보세요." if _second_order else "다음 주문을 시작하면 남은 반죽을 치워요.")
+	_result.text += ("이제 자유롭게 만들고 팔 수 있어요." if _second_order else "남은 면은 다음 주문에도 쓸 수 있어요.")
 	_refresh_sale()
 	return true
 
@@ -191,19 +331,27 @@ func _refresh_sale() -> void:
 	_refresh_guide()
 	var piece := _cutting.selected
 	var selected := is_instance_valid(piece) and _cutting.pieces.has(piece)
-	_pack_button.disabled = (
-		not selected
-		or _cutting.busy()
-		or _cutting.moving()
-		or _knife_button.button_pressed
-		or _sale.bag != null
-		or _sale.sales != 0
+	var free := _is_free_sale()
+	_pack_button.disabled = not _can_pack_selected()
+	_deliver_button.text = ("손님에게 건네기 · %d" % SaleModel.FreeSale.BAG_PRICE if free else "손님에게 건네기")
+	_deliver_button.disabled = (
+		not _free_sale.can_deliver() if free else _sale.bag == null or _sale.sales != 0
 	)
-	_deliver_button.disabled = _sale.bag == null or _sale.sales != 0
+	_dough_button.visible = free
+	_dough_button.disabled = not _can_buy_dough()
+	_view_button.visible = (
+		free and not _is_laid_out() and (_free_cutting_view or _cutting.has_pieces())
+	)
+	_view_button.disabled = not _can_switch_view()
+	_view_button.text = "롤러 보기" if _free_cutting_view else "작업대 보기"
 	_next_order_button.visible = _sale.sales != 0 and not _second_order
 	_next_order_button.disabled = _cutting.busy() or _cutting.moving()
+	_retry_order_button.visible = _order_can_be_retried()
+	_retry_order_button.disabled = _cutting.busy() or _cutting.moving()
 	_deliver_button.visible = not _next_order_button.visible
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
+	if free and selected:
+		_selection.text = "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(piece.sheet)
 	_measure.visible = selected and not _cutting.busy() and not _cutting.moving()
 	_outline.visible = _measure.visible
 	if _measure.visible:
@@ -227,13 +375,30 @@ func _refresh_sale() -> void:
 			left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
 		_measure.position.x = left - 0.02
 
-	_counter.packed = _sale.bag != null
-	_counter.sold = _sale.sales != 0
+	if free:
+		_refresh_free_counter()
+	else:
+		_counter.packed = _sale.bag != null
+		_counter.sold = _sale.sales != 0
+		_order.text = (
+			"고마워요! 집에서 맛있게 구워 먹을게요."
+			if _sale.sales != 0
+			else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
+		)
 	_counter.queue_redraw()
+
+
+func _refresh_free_counter() -> void:
+	var sold := _free_sale.revenue != 0
+	var minimum := SaleModel.FreeSale.MINIMUM_GRAMS
+	var grams := _free_sale.packed_grams
+	if not sold and not _free_sale.can_deliver():
+		grams = minf(grams, minimum - 0.1)
+	_counter.packed = not sold and grams > 0.0
+	_counter.sold = sold
 	_order.text = (
-		"고마워요! 집에서 맛있게 구워 먹을게요."
-		if _sale.sales != 0
-		else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
+		"자유 판매\n봉투 %.1f / %.0f g\n재료비 %d · 판매 수입 %d"
+		% [grams, minimum, _free_sale.expenses, _free_sale.revenue]
 	)
 
 
@@ -257,7 +422,9 @@ func _refresh_guide() -> void:
 	):
 		_guide.text = "마우스를 놓으면 다음 동작을 할 수 있어요."
 	elif _is_laid_out():
-		_guide.text = Guide.cutting(_cutting, _knife_button.button_pressed)
+		_guide.text = Guide.cutting(
+			_cutting, _knife_button.button_pressed, not _feed_again_button.disabled
+		)
 	else:
 		_guide.text = Guide.rolling(_roller)
 		if not _turn_button.disabled:
