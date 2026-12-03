@@ -15,6 +15,7 @@ const REASONS := {
 var _sale := SaleModel.new()
 var _pack_button := Button.new()
 var _deliver_button := Button.new()
+var _next_order_button := Button.new()
 var _fold_button := Button.new()
 var _result := Label.new()
 var _order := Label.new()
@@ -23,6 +24,8 @@ var _counter := Counter.new()
 var _measure := MeasuringRuler.new()
 var _outline := MeshInstance3D.new()
 var _guide := Label.new()
+var _guide_button := Button.new()
+var _second_order := false
 
 
 func _build_world() -> void:
@@ -78,6 +81,10 @@ func _build_panel() -> void:
 	controls.add_child(_lay_out_button)
 	_knife_button.text = "칼"
 	controls.add_child(_knife_button)
+	_guide_button.name = "OrderGuideToggle"
+	_guide_button.toggle_mode = true
+	_guide_button.toggled.connect(_refresh_guide.unbind(1))
+	controls.add_child(_guide_button)
 	_guide.name = "FirstSaleGuide"
 	_guide.custom_minimum_size.x = 280
 	_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -105,11 +112,28 @@ func _build_panel() -> void:
 	_deliver_button.text = "손님에게 건네기"
 	_deliver_button.pressed.connect(_deliver)
 	customer.add_child(_deliver_button)
+	_next_order_button.name = "NextOrder"
+	_next_order_button.text = "다음 주문"
+	_next_order_button.pressed.connect(_start_next_order)
+	customer.add_child(_next_order_button)
 
 
 func _reset() -> void:
+	_second_order = false
+	_prepare_order()
+
+
+func _start_next_order() -> void:
+	if _second_order or _sale.sales == 0 or _cutting.busy() or _cutting.moving():
+		return
+	_second_order = true
+	_prepare_order()
+
+
+func _prepare_order() -> void:
 	_sale.reset()
 	_result.text = ""
+	_guide_button.set_pressed_no_signal(false)
 	_release()
 	_dialing = false
 	_settle_frames_left = 0
@@ -157,7 +181,8 @@ func _pack_selected() -> bool:
 func _deliver() -> bool:
 	if not _sale.deliver():
 		return false
-	_result.text = "판매를 마쳤어요.\n남은 반죽은 자유롭게 잘라 보세요."
+	_result.text = "판매를 마쳤어요.\n"
+	_result.text += ("남은 반죽은 자유롭게 잘라 보세요." if _second_order else "다음 주문을 시작하면 남은 반죽을 치워요.")
 	_refresh_sale()
 	return true
 
@@ -175,6 +200,9 @@ func _refresh_sale() -> void:
 		or _sale.sales != 0
 	)
 	_deliver_button.disabled = _sale.bag == null or _sale.sales != 0
+	_next_order_button.visible = _sale.sales != 0 and not _second_order
+	_next_order_button.disabled = _cutting.busy() or _cutting.moving()
+	_deliver_button.visible = not _next_order_button.visible
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
 	_measure.visible = selected and not _cutting.busy() and not _cutting.moving()
 	_outline.visible = _measure.visible
@@ -210,10 +238,15 @@ func _refresh_sale() -> void:
 
 
 func _refresh_guide() -> void:
+	_guide_button.visible = _second_order and _sale.sales == 0
+	_guide_button.text = "동작 안내 접기" if _guide_button.button_pressed else "동작 안내 보기"
+	_guide.visible = not _second_order or (_guide_button.visible and _guide_button.button_pressed)
+	if not _guide.visible:
+		return
 	if _sale.sales != 0:
 		_guide.text = "첫 봉투를 완성했어요!\n남은 반죽은 자유롭게 잘라 보세요. 작업대 밖으로 끌면 버릴 수 있어요."
 	elif _sale.bag != null:
-		_guide.text = "면이 봉투에 담겼어요.\n손님에게 건네기를 눌러 첫 판매를 마쳐 보세요."
+		_guide.text = "면이 봉투에 담겼어요.\n손님에게 건네기를 눌러 판매를 마쳐 보세요."
 	elif _feed_frames_left > 0 or _cutting.moving() or _sheet_mesh.grid.resting:
 		_guide.text = "반죽을 내려놓고 있어요. 잠깐 기다려 주세요."
 	elif (

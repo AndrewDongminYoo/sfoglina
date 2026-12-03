@@ -202,6 +202,8 @@ func _guided_sale(tree: SceneTree) -> void:
 	tree.root.add_child(scene)
 	scene.set_physics_process(false)
 	await tree.process_frame
+	var next_order := scene.find_child("NextOrder", true, false) as Button
+	expect(next_order == null or not next_order.visible, "next order waits for first delivery")
 	expect(Actions.finish_pass(scene), "first guided pass completes")
 	for attempt in 8:
 		if not _message(scene).contains("세 겹 접기"):
@@ -238,6 +240,14 @@ func _guided_sale(tree: SceneTree) -> void:
 		scene._cutting.release()
 		expect(scene._pack_selected() and scene._deliver(), "guided route completes first sale")
 		expect(scene._cutting.has_pieces(), "sale preserves scraps for play")
+		var scrap := Actions.longest(scene)
+		expect(scrap != null, "first delivery leaves a strip for free cutting")
+		if scrap != null:
+			var count: int = scene._cutting.pieces.size()
+			scene._knife_button.set_pressed_no_signal(true)
+			Actions.across(scene, scrap, scrap.sheet.length() * 0.5)
+			expect(scene._cutting.pieces.size() == count + 1, "knife still cuts after delivery")
+			scene._knife_button.set_pressed_no_signal(false)
 	var label := scene.find_child("FirstSaleGuide", true, false) as Label
 	if label != null:
 		tree.root.size = Vector2i(900, 600)
@@ -246,6 +256,69 @@ func _guided_sale(tree: SceneTree) -> void:
 			tree.root.get_visible_rect().encloses(label.get_global_rect()),
 			"guidance stays in viewport"
 		)
+	await _second_order(scene, tree)
 	scene.queue_free()
 	await tree.process_frame
 	tree.root.size = Vector2i(1280, 720)
+
+
+func _second_order(scene: Play, tree: SceneTree) -> void:
+	var next_order := scene.find_child("NextOrder", true, false) as Button
+	var toggle := scene.find_child("OrderGuideToggle", true, false) as Button
+	expect(next_order != null and next_order.visible, "first delivery offers the next order")
+	expect(toggle != null and not toggle.visible, "first order does not need a guide toggle")
+	if next_order == null or toggle == null:
+		return
+	await tree.process_frame
+	expect(
+		tree.root.get_visible_rect().encloses(next_order.get_global_rect()),
+		"next order button fits the small viewport"
+	)
+	var previous: SheetModel = scene._roller.sheet
+	_click(tree, next_order.get_global_rect().get_center())
+	expect(scene._roller.sheet != previous and scene._roller.loaded, "next order loads fresh dough")
+	expect(not scene._cutting.has_pieces(), "next order clears the previous order's scraps")
+	expect(
+		scene._sale.bag == null and scene._sale.sales == 0 and not next_order.visible,
+		"new order resets the bag and cannot skip ahead again"
+	)
+	var guide := scene.find_child("FirstSaleGuide", true, false) as Label
+	expect(toggle.visible and not guide.visible, "second order hides instructions by default")
+	expect(scene._order.text.contains("24~25"), "order specifications stay visible")
+	var moisture: PackedFloat32Array = scene._roller.sheet.moisture.duplicate()
+	for frame in 120:
+		scene._physics_process(1.0)
+	expect(scene._roller.sheet.moisture == moisture, "second order does not dry the dough")
+	await tree.process_frame
+	_click(tree, toggle.get_global_rect().get_center())
+	expect(guide.visible and guide.text.contains("시계 방향"), "help reopens on the current action")
+	var valid := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	_replace(scene, valid)
+	expect(scene._lay_out(), "second order uses the regular lay-out control")
+	Actions.settle(scene)
+	var piece: SheetMesh = scene._cutting.pieces[0]
+	_click(tree, scene._camera.unproject_position(piece.global_position))
+	expect(guide.text.contains("봉투에 담기"), "open help follows the new cutting state")
+	await tree.process_frame
+	_click(tree, toggle.get_global_rect().get_center())
+	expect(not guide.visible, "help can be folded again during the second order")
+	await tree.process_frame
+	_click(tree, scene._pack_button.get_global_rect().get_center())
+	expect(scene._sale.bag != null, "second bag can be packed through the control")
+	await tree.process_frame
+	_click(tree, scene._deliver_button.get_global_rect().get_center())
+	expect(scene._sale.sales == 1, "second bag can be delivered through the control")
+	expect(not scene._deliver() and not next_order.visible, "second sale completes once")
+	scene._reset()
+	expect(guide.visible and not toggle.visible, "full reset restores automatic first-order help")
+	expect(_message(scene).contains("시계 방향"), "full reset returns to the initial action")
+
+
+func _click(tree: SceneTree, position: Vector2) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.position = position
+	event.pressed = true
+	tree.root.push_input(event, true)
+	event.pressed = false
+	tree.root.push_input(event, true)

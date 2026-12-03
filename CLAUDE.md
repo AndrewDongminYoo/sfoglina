@@ -3,7 +3,7 @@
 Sfoglina is a Godot 4.7.2 game about making fresh pasta by hand.
 The product brief is `PRODUCT.md`.
 The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
-The first-order guidance is described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
+The first two orders are described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
 
 ## Commands
 
@@ -30,16 +30,20 @@ Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
 `build_assets.sh` rebuilds `assets/pasta_machine.glb` from `tools/blender/pasta_machine.py` with the Blender version in `.blender-version`. The `.glb` is committed so that CI does not need Blender; change the script and rebuild, and do not edit the `.glb`.
 
-## Play the first sale
+## Play the first two orders
 
 Run the project with F5, or run `scenes/play.tscn` directly.
 Contextual guidance follows the current dough from the hand-made lump through folding, thinning, cutting, packaging, and delivery.
-It recommends actions without enforcing a pass count or dial sequence; drying stays paused throughout this first-order scene.
+It recommends actions without enforcing a pass count or dial sequence.
+Drying stays paused for both orders.
 The scene shares the machine and cutting controls with experiment 1 through `scenes/workbench.gd`.
 Roll, fold, lay out, and cut the sheet when needed; with the knife put down, click a piece to select it.
 An outline marks the selected piece, with a 30 cm ruler beside the group; the cutting ruler also has centimeter markings.
-Use 선택한 면 봉투에 담기 to package the selected sheet and 손님에게 건네기 to complete the sale once.
-A refused piece remains on the bench with a reason; remaining pieces stay available after a sale.
+Use 선택한 면 봉투에 담기 to package the selected sheet and 손님에게 건네기 to complete the current sale.
+A refused piece remains on the bench with a reason.
+Keep cutting the remaining dough after a sale.
+After the first sale, 다음 주문 clears the bench and starts another lasagna order with fresh dough.
+Use 동작 안내 보기 to reopen the contextual guide during the second order.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
 처음부터 resets both the workbench and the sale.
 Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.
