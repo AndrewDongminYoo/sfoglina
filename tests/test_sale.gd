@@ -8,6 +8,7 @@ func run(tree: SceneTree) -> void:
 	tree.root.size = Vector2i(1280, 720)
 	_dimensions()
 	_quality()
+	_independent_assessment()
 	_sale_once()
 	await _piece_transfer(tree)
 	_ruler_scale()
@@ -45,6 +46,12 @@ func _quality() -> void:
 		sheet.thickness[0] = thickness
 		var result := SaleModel.assess(sheet)
 		expect(result.accepted == (thickness < 0.001), "strict thickness %.7f" % thickness)
+		expect(result.quality == "", "lasagna thickness is an order criterion")
+		expect(
+			result.order == ("" if thickness < 0.001 else "thickness"),
+			"order fits only below the strict thickness boundary"
+		)
+		expect(result.get("shape") == "lasagna", "thickness does not change the known outline")
 	var unmixed := _sheet()
 	unmixed.kneading[0] = 0.99
 	expect(not SaleModel.assess(unmixed).accepted, "one unmixed pocket prevents sale")
@@ -64,6 +71,36 @@ func _quality() -> void:
 	folded.folded = true
 	expect(not SaleModel.assess(folded).accepted, "unpressed fold cannot be packaged")
 	expect(not SaleModel.assess(null).accepted, "empty bag candidate rejected")
+
+
+func _independent_assessment() -> void:
+	var ribbon := _sheet(0.025, 0.25)
+	ribbon.clear_cell(ribbon.index(25, 0))
+	expect(ribbon.width_spread() > 0.0, "fixture has an uneven edge")
+	var result := SaleModel.assess(ribbon)
+	expect(result.quality == "", "uneven width is acceptable quality")
+	expect(result.order == "size" and not result.accepted, "good ribbon misses the lasagna order")
+	expect(result.get("shape") == "", "an unclassified ribbon can pass quality")
+
+	var damaged := _sheet()
+	damaged.broken[0] = 1
+	result = SaleModel.assess(damaged)
+	expect(result.quality == "broken" and not result.accepted, "damaged dough fails quality")
+	expect(result.order == "", "damage does not change the order measurements")
+	expect(result.get("shape") == "lasagna", "damage does not change the recognized form")
+	damaged.thickness[0] = 0.0012
+	result = SaleModel.assess(damaged)
+	expect(
+		result.quality == "broken" and result.order == "thickness",
+		"one sheet can fail quality and order fit independently"
+	)
+
+	var empty := _sheet()
+	for i in empty.present.size():
+		empty.clear_cell(i)
+	result = SaleModel.assess(empty)
+	expect(result.quality == "empty" and result.order == "empty", "empty dough cannot fit an order")
+	expect(result.get("shape") == "", "empty dough has no known form")
 
 
 func _sale_once() -> void:
