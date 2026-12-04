@@ -1,6 +1,8 @@
 class_name CuttingPlace
 extends Node3D
 
+signal piece_cut
+
 ## The free place on the bench beside the machine where a finished sheet is laid
 ## out straight and cut with a knife against a ruler.
 ##
@@ -272,6 +274,7 @@ func cut(a: Vector2, b: Vector2) -> bool:
 				CutLine.line_at(target.sheet, la, lb),
 				CutLine.runs_across(la, lb)
 			)
+			piece_cut.emit()
 			return true
 	return false
 
