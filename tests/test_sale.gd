@@ -322,7 +322,7 @@ func _named_play_sale(tree: SceneTree) -> void:
 	expect(
 		not name_field.editable and scene._result.text.contains("이름"), "scene confirms registration"
 	)
-	expect(not scene._next_order_button.visible, "registration does not announce a reorder")
+	await _returning_customer(scene, tree)
 	scene._reset()
 	bag = scene._free_sale
 	expect(bag.product == null and name_field.text.is_empty(), "restart clears product and name")
@@ -353,8 +353,92 @@ func _named_play_sale(tree: SceneTree) -> void:
 	)
 	_click(tree, button)
 	expect(bag.revenue == 5 and bag.product == null, "recovered bag sells anonymously")
+	expect(not scene._next_order_button.visible, "an anonymous-only sale schedules no return")
 	scene.queue_free()
 	await tree.process_frame
+
+
+func _returning_customer(scene: Play, tree: SceneTree) -> void:
+	var next := scene._next_order_button
+	var bag := scene._free_sale
+	var place: CuttingPlace = scene._cutting
+	var product := bag.product
+	var ready := next.visible and not next.disabled
+	expect(ready, "named delivery lets the player serve another customer")
+	if not ready:
+		return
+	var view := tree.root.get_visible_rect()
+	var dialogue := scene._reorder_dialogue
+	expect(not dialogue.visible, "registration does not announce a reorder")
+	var retained := place._add_piece(
+		SheetModel.create(18, 37, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO
+	)
+	var rolling := scene._roller.sheet
+	await tree.process_frame
+	_click(tree, next)
+	expect(
+		bag.packed_grams == 0.0 and bag.revenue == 5, "next bag starts empty with retained revenue"
+	)
+	expect(not scene._product_name.visible, "the intervening bag is anonymous")
+	expect(not dialogue.visible, "the anonymous customer does not ask for it")
+	expect(
+		place.pieces.has(retained) and scene._roller.sheet == rolling, "next customer keeps dough"
+	)
+	expect(not next.visible and not scene._deliver(), "cannot skip the intervening sale")
+	# The retained small cut and a differently shaped cut can share the anonymous bag.
+	place.selected = place.pieces[0]
+	expect(scene._pack_selected(), "anonymous bag admits the offcut")
+	var filler := place._add_piece(
+		SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
+	)
+	place.selected = filler
+	expect(scene._pack_selected() and scene._deliver(), "deliver the intervening anonymous bag")
+	expect(bag.product == product and bag.revenue == 10, "anonymous sale keeps the original record")
+	await tree.process_frame
+	_click(tree, next)
+	expect(not next.visible and not scene._product_name.visible, "reorder uses the saved name")
+	expect(
+		dialogue.visible and dialogue.text.contains("‘Sunday ribbon’"),
+		"the returning customer says the exact saved product name"
+	)
+	expect(
+		(
+			scene._order.text.contains("10.00")
+			and scene._order.text.contains("20.00")
+			and scene._order.text.contains("4.00")
+			and scene._order.text.contains("100.0%")
+		),
+		"counter shows the four original measurements"
+	)
+	expect(
+		place.pieces.has(retained) and scene._roller.sheet == rolling, "return keeps the same dough"
+	)
+	var mismatch := place._add_piece(
+		SheetModel.create(15, 37, 0.005, 0.004, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
+	)
+	place.selected = mismatch
+	expect(not scene._pack_selected() and bag.packed_grams == 0.0, "first reorder cut must match")
+	place.selected = retained
+	expect(scene._pack_selected(), "matching cuts made before the reorder can be packed")
+	expect(not scene._deliver(), "a matching cut below 80 g cannot fulfill the reorder")
+	place.selected = mismatch
+	expect(
+		not scene._pack_selected() and place.pieces.has(mismatch),
+		"later cuts still compare with the original, and refusals stay on the bench"
+	)
+	place.selected = place._add_piece(
+		SheetModel.create(18, 37, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO
+	)
+	expect(scene._pack_selected(), "a second matching cut can fill the bag")
+	await tree.process_frame
+	expect(view.encloses(dialogue.get_global_rect()), "returning customer dialogue fits")
+	expect(view.encloses(scene._order.get_global_rect()), "reorder measurements fit")
+	expect(view.encloses(scene._deliver_button.get_global_rect()), "reorder delivery fits")
+	_click(tree, scene._deliver_button)
+	expect(
+		bag.revenue == 15 and bag.product == product, "reorder credits one sale without rewriting"
+	)
+	expect(not scene._deliver() and not next.visible, "first-play return is spent once")
 
 
 func _click(tree: SceneTree, control: Control) -> void:

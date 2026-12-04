@@ -9,7 +9,7 @@ const REASONS := {
 	"layers": "반죽의 층이 붙지 않았어요.",
 	"mixed_bag": "상품 기준에 맞지 않는 조각이 있어요. 이름을 비워 자유 판매를 계속해 주세요.",
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
-	"piece_area": "이름을 붙일 봉투에는 5 cm² 이상인 조각을 담아 주세요.",
+	"piece_area": "5 cm² 이상인 조각을 담아 주세요.",
 	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
 	"size": "24~25 × 5.5~8 cm 정도의 면이 필요해요.",
 	"thickness": "두께가 1 mm보다 얇아야 해요.",
@@ -27,8 +27,10 @@ var _fold_button := Button.new()
 var _result := Label.new()
 var _order := Label.new()
 var _product_name := LineEdit.new()
+var _reorder_dialogue := RichTextLabel.new()
 var _selection := Label.new()
 var _counter := Counter.new()
+var _customer := VBoxContainer.new()
 var _measure := MeasuringRuler.new()
 var _outline := MeshInstance3D.new()
 var _guide := Label.new()
@@ -122,25 +124,25 @@ func _build_panel() -> void:
 	reset.text = "처음부터"
 	reset.pressed.connect(_reset)
 	controls.add_child(reset)
-	var customer := VBoxContainer.new()
-	customer.position = Vector2(970, 420)
-	customer.custom_minimum_size.x = 290
-	layer.add_child(customer)
-	customer.add_child(_counter)
+	_customer.position = Vector2(970, 420)
+	_customer.custom_minimum_size.x = 290
+	layer.add_child(_customer)
+	_customer.add_child(_counter)
+	_reorder_dialogue.custom_minimum_size.y = 50
+	_customer.add_child(_reorder_dialogue)
 	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_order.custom_minimum_size.x = 290
-	customer.add_child(_order)
+	_customer.add_child(_order)
 	_product_name.name = "ProductName"
 	_product_name.placeholder_text = "상품 이름 (선택)"
 	_product_name.text_changed.connect(_product_name_changed)
-	customer.add_child(_product_name)
+	_customer.add_child(_product_name)
 	_deliver_button.text = "손님에게 건네기"
 	_deliver_button.pressed.connect(_deliver)
-	customer.add_child(_deliver_button)
+	_customer.add_child(_deliver_button)
 	_next_order_button.name = "NextOrder"
-	_next_order_button.text = "다음 주문"
 	_next_order_button.pressed.connect(_start_next_order)
-	customer.add_child(_next_order_button)
+	_customer.add_child(_next_order_button)
 
 
 func _reset() -> void:
@@ -148,6 +150,7 @@ func _reset() -> void:
 	_free_cutting_view = false
 	_free_sale = SaleModel.FreeSale.new()
 	_product_name.clear()
+	_reorder_dialogue.clear()
 	_prepare_order()
 
 
@@ -184,7 +187,7 @@ func _put_down_knife() -> void:
 func _can_buy_dough() -> bool:
 	return (
 		_is_free_sale()
-		and _free_sale.revenue == 0
+		and not _free_sale.delivered
 		and _is_laid_out()
 		and not _cutting.busy()
 		and not _cutting.moving()
@@ -203,7 +206,18 @@ func _buy_dough() -> void:
 
 
 func _start_next_order() -> void:
-	if _second_order or _sale.sales == 0 or _cutting.busy() or _cutting.moving():
+	if _cutting.busy() or _cutting.moving():
+		return
+	if _is_free_sale():
+		if not _free_sale.next_customer():
+			return
+		_product_name.clear()
+		_result.text = ""
+		if _free_sale.is_reorder():
+			_reorder_dialogue.text = ("지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % _free_sale.product.name)
+		_refresh_sale()
+		return
+	if _second_order or _sale.sales == 0:
 		return
 	_second_order = true
 	if not _cutting.has_pieces():
@@ -272,7 +286,7 @@ func _lay_out() -> bool:
 		_free_cutting_view = true
 		_put_down_knife()
 		_result.text = "펼칠 자리가 부족해요. "
-		if _free_sale.revenue == 0:
+		if not _free_sale.delivered:
 			_result.text += "남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
 		else:
 			_result.text += "남은 면을 작업대 밖으로 끌어 치워 주세요."
@@ -282,9 +296,7 @@ func _lay_out() -> bool:
 
 func _can_pack_selected() -> bool:
 	var piece := _cutting.selected
-	var closed := (
-		_free_sale.revenue != 0 if _is_free_sale() else _sale.bag != null or _sale.sales != 0
-	)
+	var closed := _free_sale.delivered if _is_free_sale() else _sale.bag != null or _sale.sales != 0
 	return (
 		not closed
 		and not _cutting.busy()
@@ -308,6 +320,8 @@ func _pack_selected() -> bool:
 		reason = assessment.quality if assessment.quality != "" else assessment.order
 	if reason != "":
 		_result.text = REASONS[reason]
+		if free and _free_sale.is_reorder() and reason == "different_shape":
+			_result.text = "지난번에 판 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요."
 		return false
 	if not _cutting.take_piece(piece):
 		return false
@@ -330,7 +344,7 @@ func _deliver() -> bool:
 		if not _free_sale.deliver(_product_name.text):
 			return false
 		_result.text = "면 한 봉투를 팔았어요."
-		if _free_sale.product != null:
+		if _free_sale.is_first_bag() and _free_sale.product != null:
 			_product_name.text = _free_sale.product.name
 			_result.text += "\n상품 이름을 기록했어요."
 		_refresh_sale()
@@ -366,8 +380,14 @@ func _refresh_sale() -> void:
 		if free
 		else _sale.bag == null or _sale.sales != 0
 	)
-	_product_name.visible = free and (_free_sale.revenue == 0 or _free_sale.product != null)
-	_product_name.editable = _free_sale.revenue == 0
+	_product_name.visible = (
+		free
+		and _free_sale.is_first_bag()
+		and (not _free_sale.delivered or _free_sale.product != null)
+	)
+	_product_name.editable = not _free_sale.delivered
+	_reorder_dialogue.visible = free and _free_sale.is_reorder() and not _free_sale.delivered
+	_customer.position.y = 340.0 if _reorder_dialogue.visible else 420.0
 	_dough_button.visible = free
 	_dough_button.disabled = not _can_buy_dough()
 	_view_button.visible = (
@@ -375,7 +395,10 @@ func _refresh_sale() -> void:
 	)
 	_view_button.disabled = not _can_switch_view()
 	_view_button.text = "롤러 보기" if _free_cutting_view else "작업대 보기"
-	_next_order_button.visible = _sale.sales != 0 and not _second_order
+	_next_order_button.visible = (
+		_free_sale.has_next_customer() if free else _sale.sales != 0 and not _second_order
+	)
+	_next_order_button.text = "다음 손님" if free else "다음 주문"
 	_next_order_button.disabled = _cutting.busy() or _cutting.moving()
 	_retry_order_button.visible = _order_can_be_retried()
 	_retry_order_button.disabled = _cutting.busy() or _cutting.moving()
@@ -420,16 +443,32 @@ func _refresh_sale() -> void:
 
 
 func _refresh_free_counter() -> void:
-	var sold := _free_sale.revenue != 0
+	var sold := _free_sale.delivered
 	var minimum := SaleModel.FreeSale.MINIMUM_GRAMS
 	var grams := _free_sale.packed_grams
 	if not sold and not _free_sale.can_deliver():
 		grams = minf(grams, minimum - 0.1)
 	_counter.packed = not sold and grams > 0.0
 	_counter.sold = sold
+	var request := "자유 판매"
+	if _free_sale.is_reorder():
+		var profile := _free_sale.product.reference
+		request = (
+			"고마워요! 이번에도 맛있게 먹을게요."
+			if sold
+			else (
+				"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · 윤곽 채움 %.1f%%"
+				% [
+					profile.width * 100.0,
+					profile.length * 100.0,
+					profile.mean_thickness * 1000.0,
+					profile.coverage * 100.0
+				]
+			)
+		)
 	_order.text = (
-		"자유 판매\n봉투 %.1f / %.0f g\n재료비 %d · 판매 수입 %d"
-		% [grams, minimum, _free_sale.expenses, _free_sale.revenue]
+		"%s\n봉투 %.1f / %.0f g\n재료비 %d · 판매 수입 %d"
+		% [request, grams, minimum, _free_sale.expenses, _free_sale.revenue]
 	)
 
 
