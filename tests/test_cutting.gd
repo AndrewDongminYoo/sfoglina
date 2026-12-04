@@ -21,6 +21,7 @@ func run(tree: SceneTree) -> void:
 	tree.root.add_child(preview)
 	preview.set_physics_process(false)
 	await tree.process_frame
+	_worktop_matches_cutting_plane(preview)
 	_no_cut_before_lay_out(preview)
 	_folded_sheet_waits(preview)
 	_stack_lays_out_straight(preview)
@@ -916,6 +917,20 @@ func _knife_shows_before_the_drag(scene: Preview) -> void:
 	place.hover(middle, true)
 	expect(place._knife.visible, "the knife shows at the pointer before the drag")
 	expect(place._knife.get_child_count() >= 2, "the knife has a blade and a handle")
+	var blade := place._knife.find_child("Blade", true, false) as MeshInstance3D
+	expect(blade != null, "the knife has an imported blade")
+	if blade != null:
+		var local := place._knife.global_transform.affine_inverse() * blade.global_transform
+		var bounds := local * blade.get_aabb()
+		expect(
+			(
+				is_zero_approx(bounds.get_center().x)
+				and is_zero_approx(bounds.position.y)
+				and is_zero_approx(bounds.position.z)
+				and is_equal_approx(bounds.end.z, 0.09)
+			),
+			"the blade starts at the cursor and extends toward the handle"
+		)
 	expect(absf(place._knife.rotation.z) > 0.3, "the knife is tilted so that the blade shows")
 	place.press(middle, true)
 	place.motion(middle + Vector2(0.06, 0.0))
@@ -924,6 +939,19 @@ func _knife_shows_before_the_drag(scene: Preview) -> void:
 	place.hover(middle, false)
 	expect(not place._knife.visible, "without the knife taken, no knife shows")
 	place.clear()
+
+
+func _worktop_matches_cutting_plane(scene: Preview) -> void:
+	var mesh := scene.find_child("Worktop", true, false) as MeshInstance3D
+	expect(mesh != null, "the scene uses the imported worktop")
+	if mesh == null:
+		return
+	var top := mesh.global_transform * mesh.get_aabb()
+	var bench := scene._cutting.bench
+	var expected := AABB(
+		Vector3(bench.position.x, -Preview.BENCH_SIZE.y, bench.position.y), Preview.BENCH_SIZE
+	)
+	expect(top.is_equal_approx(expected), "worktop preserves the cutting plane and clamp edge")
 
 
 ## `point` (X, Z) on the bench in the frame of `piece`, without its drawn scale.

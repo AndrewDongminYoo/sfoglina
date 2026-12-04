@@ -3,6 +3,8 @@ extends Node3D
 ## Shared workbench: machine, sheet gestures, and cutting-place integration.
 ## Preview, comparison, and play scenes supply their own controls and lifecycle.
 
+const WORKBENCH_MODEL := preload("res://assets/workbench.glb")
+
 const COLUMNS := 16
 const ROWS := 12
 const CELL := 0.005
@@ -54,6 +56,7 @@ var _sheet_mesh := SheetMesh.new()
 var _rig := RollerRig.new()
 var _roller: RollerModel
 var _camera := Camera3D.new()
+var _cutting_camera_view := CUTTING_VIEW
 var _roller_label := Label.new()
 var _feed_again_button := Button.new()
 var _letter_fold_button := Button.new()
@@ -120,15 +123,8 @@ func _build_world() -> void:
 	add_child(light)
 
 	# Room for a sheet rolled long, in front of the machine and behind it.
-	var bench_mesh := BoxMesh.new()
-	bench_mesh.size = BENCH_SIZE
-	var bench_material := StandardMaterial3D.new()
-	bench_material.albedo_color = Color(0.45, 0.31, 0.2)
-	bench_material.roughness = 0.8
-	var bench := MeshInstance3D.new()
-	bench.mesh = bench_mesh
-	bench.material_override = bench_material
-	bench.position = Vector3(BENCH_EDGE_X - BENCH_SIZE.x * 0.5, -BENCH_SIZE.y * 0.5, 0.0)
+	var bench := WORKBENCH_MODEL.instantiate() as Node3D
+	bench.position.x = BENCH_EDGE_X - BENCH_SIZE.x * 0.5
 	add_child(bench)
 
 	_sheet_mesh.bench_front_z = BENCH_FRONT_Z
@@ -466,7 +462,7 @@ func _place_sheet() -> void:
 	var cutting_view := _wants_cutting_view()
 	if cutting_view != _viewing_cutting:
 		_viewing_cutting = cutting_view
-		_aim(CUTTING_VIEW if cutting_view else MACHINE_VIEW)
+		_aim(_cutting_camera_view if cutting_view else MACHINE_VIEW)
 	_lay_out_button.disabled = not _can_lay_out()
 	_knife_button.disabled = not (_can_use_cutting_place() and _cutting.has_pieces())
 	if _knife_button.disabled:

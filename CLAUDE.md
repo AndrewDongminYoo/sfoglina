@@ -22,13 +22,17 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh r
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
+BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh workshop_props
 trunk check
 ```
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`, and CI runs it on Linux with the pinned Godot version.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
-`build_assets.sh` rebuilds `assets/pasta_machine.glb` from `tools/blender/pasta_machine.py` with the Blender version in `.blender-version`. The `.glb` is committed so that CI does not need Blender; change the script and rebuild, and do not edit the `.glb`.
+`build_assets.sh` rebuilds the pasta machine by default and rebuilds the workbench and knife with the `workshop_props` target.
+The scripts in `tools/blender/` generate the checked-in GLBs with the version pinned in `.blender-version` so CI can import them without Blender.
+Keep the worktop at the cutting plane and the knife tip at its local origin when editing the models.
+The Play counter uses transparent customer and bag textures in `assets/`, generated from the roller view's lighting reference.
 
 ## Play the first two orders and free sale
 
@@ -58,6 +62,8 @@ See the [named product design](docs/specs/2026-12-03-named-product-reorder-desig
 The counter shows the bag weight and the sale accounts.
 Use 새 반죽 꺼내기 to load another lump while keeping cuts already on the bench.
 Use 작업대 보기 to reach cuts while another sheet is at the rollers, then 롤러 보기 to return.
+The workbench view keeps the roller in frame, and the customer counter stays in place across views and orders.
+The ready bag gets a SFOGLINA sticker when the delivery button becomes available.
 The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
 처음부터 resets both the workbench and the sale.

@@ -341,6 +341,7 @@ func _named_play_sale(tree: SceneTree) -> void:
 	tree.root.push_input(key, true)
 	await tree.process_frame
 	expect(button.disabled and scene._result.text.contains("이름을 비워"), "mixed bag explains recovery")
+	expect(not scene._counter.sealed, "a name that blocks delivery hides the sticker")
 	var viewport := tree.root.get_visible_rect()
 	expect(viewport.encloses(name_field.get_global_rect()), "mixed bag recovery field fits")
 	expect(viewport.encloses(button.get_global_rect()), "mixed bag delivery button fits")
@@ -351,8 +352,10 @@ func _named_play_sale(tree: SceneTree) -> void:
 	expect(
 		name_field.text.is_empty() and not button.disabled, "clearing the name restores delivery"
 	)
+	expect(scene._counter.sealed, "restoring delivery restores the sticker")
 	_click(tree, button)
 	expect(bag.revenue == 5 and bag.product == null, "recovered bag sells anonymously")
+	expect(scene._counter.sealed, "the delivered bag keeps its sticker")
 	expect(not scene._next_order_button.visible, "an anonymous-only sale schedules no return")
 	scene.queue_free()
 	await tree.process_frame
@@ -369,6 +372,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 		return
 	var view := tree.root.get_visible_rect()
 	var dialogue := scene._reorder_dialogue
+	var counter_position := scene._customer.position
 	expect(not dialogue.visible, "registration does not announce a reorder")
 	var retained := place._add_piece(
 		SheetModel.create(18, 37, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO
@@ -381,6 +385,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	)
 	expect(not scene._product_name.visible, "the intervening bag is anonymous")
 	expect(not dialogue.visible, "the anonymous customer does not ask for it")
+	expect(not scene._counter.sealed, "the next customer starts without a sticker")
 	expect(
 		place.pieces.has(retained) and scene._roller.sheet == rolling, "next customer keeps dough"
 	)
@@ -397,6 +402,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	await tree.process_frame
 	_click(tree, next)
 	expect(not next.visible and not scene._product_name.visible, "reorder uses the saved name")
+	expect(scene._customer.position == counter_position, "counter stays in place for the reorder")
 	expect(
 		dialogue.visible and dialogue.text.contains("‘Sunday ribbon’"),
 		"the returning customer says the exact saved product name"

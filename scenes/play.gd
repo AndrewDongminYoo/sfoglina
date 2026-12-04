@@ -2,6 +2,7 @@ extends "res://scenes/workbench.gd"
 
 const Counter := preload("res://presentation/sale_counter.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
+const PLAY_CUTTING_VIEW: Array[Vector3] = [Vector3(0.26, 0.82, 0.79), Vector3(-0.06, 0.0, 0.30)]
 const REASONS := {
 	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
 	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
@@ -30,7 +31,7 @@ var _product_name := LineEdit.new()
 var _reorder_dialogue := RichTextLabel.new()
 var _selection := Label.new()
 var _counter := Counter.new()
-var _customer := VBoxContainer.new()
+var _customer := HBoxContainer.new()
 var _measure := MeasuringRuler.new()
 var _outline := MeshInstance3D.new()
 var _guide := Label.new()
@@ -40,6 +41,7 @@ var _free_cutting_view := false
 
 
 func _build_world() -> void:
+	_cutting_camera_view = PLAY_CUTTING_VIEW
 	super._build_world()
 	_measure.set_length(0.30)
 	_measure.hide()
@@ -124,25 +126,36 @@ func _build_panel() -> void:
 	reset.text = "처음부터"
 	reset.pressed.connect(_reset)
 	controls.add_child(reset)
-	_customer.position = Vector2(970, 420)
-	_customer.custom_minimum_size.x = 290
+	_customer.position = Vector2(790, 520)
+	_customer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_customer.add_theme_constant_override("separation", 14)
 	layer.add_child(_customer)
-	_customer.add_child(_counter)
-	_reorder_dialogue.custom_minimum_size.y = 50
-	_customer.add_child(_reorder_dialogue)
+	# The order sits below the lowest part of the crank sweep.
+	var order_margin := MarginContainer.new()
+	order_margin.add_theme_constant_override("margin_top", 26)
+	order_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_customer.add_child(order_margin)
+	var order_panel := VBoxContainer.new()
+	order_panel.custom_minimum_size.x = 226
+	order_panel.add_theme_constant_override("separation", 2)
+	order_margin.add_child(order_panel)
+	_reorder_dialogue.custom_minimum_size.y = 46
+	order_panel.add_child(_reorder_dialogue)
 	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_order.custom_minimum_size.x = 290
-	_customer.add_child(_order)
+	_order.add_theme_constant_override("line_spacing", 0)
+	_order.add_theme_font_size_override("font_size", 15)
+	order_panel.add_child(_order)
 	_product_name.name = "ProductName"
 	_product_name.placeholder_text = "상품 이름 (선택)"
 	_product_name.text_changed.connect(_product_name_changed)
-	_customer.add_child(_product_name)
+	order_panel.add_child(_product_name)
 	_deliver_button.text = "손님에게 건네기"
 	_deliver_button.pressed.connect(_deliver)
-	_customer.add_child(_deliver_button)
+	order_panel.add_child(_deliver_button)
 	_next_order_button.name = "NextOrder"
 	_next_order_button.pressed.connect(_start_next_order)
-	_customer.add_child(_next_order_button)
+	order_panel.add_child(_next_order_button)
+	_customer.add_child(_counter)
 
 
 func _reset() -> void:
@@ -387,7 +400,6 @@ func _refresh_sale() -> void:
 	)
 	_product_name.editable = not _free_sale.delivered
 	_reorder_dialogue.visible = free and _free_sale.is_reorder() and not _free_sale.delivered
-	_customer.position.y = 340.0 if _reorder_dialogue.visible else 420.0
 	_dough_button.visible = free
 	_dough_button.disabled = not _can_buy_dough()
 	_view_button.visible = (
@@ -439,6 +451,7 @@ func _refresh_sale() -> void:
 			if _sale.sales != 0
 			else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
 		)
+	_counter.sealed = _counter.sold or not _deliver_button.disabled
 	_counter.queue_redraw()
 
 

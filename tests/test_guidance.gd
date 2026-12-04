@@ -39,7 +39,12 @@ func _machine_states(tree: SceneTree) -> void:
 	tree.root.add_child(scene)
 	scene.set_physics_process(false)
 	await tree.process_frame
+	_crank_clears_counter(scene)
 	expect(_message(scene).contains("시계 방향"), "initial guidance teaches crank gesture")
+	expect(
+		scene._counter.get_global_rect().position.x >= scene._order.get_global_rect().end.x,
+		"customer art sits to the right of the order"
+	)
 	var moisture: PackedFloat32Array = scene._roller.sheet.moisture.duplicate()
 	for frame in 120:
 		scene._physics_process(1.0)
@@ -454,14 +459,36 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 	_click(tree, scene._camera.unproject_position(second.global_position))
 	expect(scene._pack_selected(), "a second sound piece joins the same bag")
 	expect(scene._deliver_button.disabled, "79.9 g remains below the threshold")
+	expect(not scene._counter.sealed, "an underweight bag has no sticker")
 	var third := place._add_piece(_weighted_sheet(0.003), spot)
 	_click(tree, scene._camera.unproject_position(third.global_position))
 	expect(scene._pack_selected(), "one more piece reaches the minimum")
 	expect(not scene._deliver_button.disabled, "a bag over 80 g can be delivered")
+	expect(scene._counter.sealed, "a deliverable bag gets its sticker")
 	await tree.process_frame
 	_click(tree, scene._deliver_button.get_global_rect().get_center())
 	expect(scene._order.text.contains("판매 수입 5"), "anonymous delivery credits five")
 	expect(not scene._deliver(), "anonymous delivery can only be recorded once")
+
+
+func _crank_clears_counter(scene: Play) -> void:
+	var knob := scene._rig._crank_knob as MeshInstance3D
+	var bounds := knob.get_aabb()
+	var portrait := scene._counter.get_global_rect()
+	var order := (scene._order.get_parent() as Control).get_global_rect()
+	var clear := true
+	for step in 24:
+		scene._rig.set_crank_angle(TAU * step / 24.0)
+		var point := scene._camera.unproject_position(knob.to_global(bounds.position))
+		var screen_bounds := Rect2(point, Vector2.ZERO)
+		for corner in 8:
+			point = scene._camera.unproject_position(knob.to_global(bounds.get_endpoint(corner)))
+			screen_bounds = screen_bounds.expand(point)
+		clear = (
+			clear and not portrait.intersects(screen_bounds) and not order.intersects(screen_bounds)
+		)
+	scene._rig.set_crank_angle(scene._roller.turned)
+	expect(clear, "the counter clears the full crank orbit")
 
 
 func _front_cut_access(scene: Play, tree: SceneTree) -> void:
@@ -476,6 +503,20 @@ func _front_cut_access(scene: Play, tree: SceneTree) -> void:
 		return
 	await tree.process_frame
 	_click(tree, view.get_global_rect().get_center())
+	var frame := tree.root.get_visible_rect().grow(-20.0)
+	var knob := scene._camera.unproject_position(scene._rig.knob_position_at(scene._roller.turned))
+	var dial := scene._camera.unproject_position(scene._rig.dial_position())
+	expect(frame.has_point(knob) and frame.has_point(dial), "bench view keeps the roller in frame")
+	var edge := place._add_piece(
+		SheetModel.create(4, 5, 0.005, 0.001, 1.0, 1.0), Vector3(-0.22, 0.0, 0.65)
+	)
+	_click(tree, scene._camera.unproject_position(edge.global_position))
+	expect(
+		place.selected == edge and scene._is_free_sale(), "the front-left cut avoids the controls"
+	)
+	if not place.take_piece(edge):
+		return
+	edge.queue_free()
 	_click(tree, scene._camera.unproject_position(front.global_position))
 	expect(place.selected == front, "bench view reaches the front cut outside the roller view")
 	_click(tree, view.get_global_rect().get_center())
