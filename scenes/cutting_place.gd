@@ -27,10 +27,8 @@ const SEAM := 0.001
 const LAY_OUT_GAP := 0.03
 ## A centimeter ruler; its positive X edge lies on the actual cut line.
 const RULER_SIZE := Vector2(0.03, 0.003)
-## A small kitchen knife: blade (thickness, height, length) and handle. It lies
-## tilted about its length, so the blade shows from the camera above the bench.
-const BLADE_SIZE := Vector3(0.0015, 0.022, 0.09)
-const HANDLE_SIZE := Vector3(0.012, 0.016, 0.09)
+## The imported knife's tip is at the origin. Tilt it so the blade shows from above.
+const KNIFE_MODEL := preload("res://assets/pasta_knife.glb")
 const KNIFE_TILT := 0.7
 ## Height of the ruler's underside above the bench: on top of a thin sheet.
 const RULER_HEIGHT := 0.001
@@ -41,7 +39,7 @@ var bench := Rect2()
 var pieces: Array[SheetMesh] = []
 var selected: SheetMesh = null
 var _ruler := MeasuringRuler.new()
-var _knife := Node3D.new()
+var _knife := KNIFE_MODEL.instantiate() as Node3D
 var _moving: SheetMesh = null
 var _move_frames_left := 0
 var _move_from := PackedVector3Array()
@@ -63,25 +61,6 @@ var _drag_pointer := Vector2.ZERO
 func _init() -> void:
 	_ruler.hide()
 	add_child(_ruler)
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(0.82, 0.83, 0.85)
-	steel.metallic = 0.9
-	steel.roughness = 0.2
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.32, 0.2, 0.12)
-	wood.roughness = 0.6
-	# The tip is at the knife's origin, and the knife runs along +Z from it.
-	for part in [
-		[BLADE_SIZE, steel, BLADE_SIZE.z * 0.5],
-		[HANDLE_SIZE, wood, BLADE_SIZE.z + HANDLE_SIZE.z * 0.5]
-	]:
-		var box := BoxMesh.new()
-		box.size = part[0]
-		var mesh := MeshInstance3D.new()
-		mesh.mesh = box
-		mesh.material_override = part[1]
-		mesh.position = Vector3(0.0, part[0].y * 0.5, part[2])
-		_knife.add_child(mesh)
 	_knife.hide()
 	add_child(_knife)
 
