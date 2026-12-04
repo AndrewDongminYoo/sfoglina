@@ -47,7 +47,11 @@ Keep cutting the remaining dough after a sale.
 After the first sale, 다음 주문 opens another lasagna order and keeps the remaining cuts.
 If the cutting place is empty, it loads fresh dough.
 Use 동작 안내 보기 to reopen the contextual guide during the second order.
-After the second delivery, select and pack sound cuts to fill one anonymous bag.
+After the second delivery, select and pack sound cuts to fill one bag.
+Use 상품 이름 to name the bag and check each cut against the first piece.
+The name and the first piece's measurements become a shop product when the customer receives the bag.
+A blank name uses the anonymous sale rules.
+See the [named product design](docs/specs/2026-12-03-named-product-reorder-design.md) for piece and registration criteria.
 The counter shows the bag weight and the sale accounts.
 Use 새 반죽 꺼내기 to load another lump while keeping cuts already on the bench.
 Use 작업대 보기 to reach cuts while another sheet is at the rollers, then 롤러 보기 to return.
