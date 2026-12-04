@@ -139,6 +139,8 @@ class NamedProduct:
 class FreeSale:
 	extends RefCounted
 
+	enum BagKind { FIRST, ANONYMOUS, REORDER }
+
 	const BAG_PRICE := 5
 	const DOUGH_COST := 1
 	## At 1.00 g/cm³, a cubic meter of dough weighs one million grams.
@@ -153,10 +155,12 @@ class FreeSale:
 	)
 
 	var expenses := 0
+	var delivered := false
 	var packed_grams := 0.0
 	var product: NamedProduct
 	var revenue := 0
 	var _bag_can_be_named := true
+	var _bag_kind := BagKind.FIRST
 	var _reference: PieceProfile
 
 	static func grams(sheet: SheetModel) -> float:
@@ -166,14 +170,14 @@ class FreeSale:
 		return _edge_whitespace.sub(value, "", true)
 
 	func buy_dough() -> bool:
-		if revenue != 0:
+		if delivered:
 			return false
 		expenses += DOUGH_COST
 		return true
 
 	func pack_reason(sheet: SheetModel, product_name: String = "") -> String:
 		var reason := _sale_piece_reason(sheet)
-		if reason != "" or normalized_name(product_name).is_empty():
+		if reason != "" or not _requires_named_piece(product_name):
 			return reason
 		if not _bag_can_be_named:
 			return "mixed_bag"
@@ -182,10 +186,10 @@ class FreeSale:
 	func pack(sheet: SheetModel, product_name: String = "") -> bool:
 		if _sale_piece_reason(sheet) != "":
 			return false
-		var named := not normalized_name(product_name).is_empty()
+		var named := _requires_named_piece(product_name)
 		if named and not _bag_can_be_named:
 			return false
-		if _bag_can_be_named:
+		if _bag_kind != BagKind.ANONYMOUS and _bag_can_be_named:
 			var profile := PieceProfile.new(sheet)
 			var reason := _named_piece_reason(profile)
 			if named and reason != "":
@@ -199,25 +203,48 @@ class FreeSale:
 	func can_name_bag() -> bool:
 		return _bag_can_be_named
 
+	func is_first_bag() -> bool:
+		return _bag_kind == BagKind.FIRST
+
+	func is_reorder() -> bool:
+		return _bag_kind == BagKind.REORDER
+
+	func has_next_customer() -> bool:
+		return delivered and product != null and not is_reorder()
+
+	func next_customer() -> bool:
+		if not has_next_customer():
+			return false
+		_bag_kind = BagKind.ANONYMOUS if is_first_bag() else BagKind.REORDER
+		delivered = false
+		packed_grams = 0.0
+		_bag_can_be_named = true
+		_reference = product.reference if is_reorder() else null
+		return true
+
 	func can_deliver(product_name: String = "") -> bool:
 		# Cell thickness is stored with single precision.
 		return (
-			revenue == 0
+			not delivered
 			and packed_grams >= MINIMUM_GRAMS - 0.00001
-			and (normalized_name(product_name).is_empty() or _bag_can_be_named)
+			and (not _requires_named_piece(product_name) or _bag_can_be_named)
 		)
 
 	func deliver(product_name: String = "") -> bool:
 		if not can_deliver(product_name):
 			return false
-		var name := normalized_name(product_name)
+		var name := normalized_name(product_name) if is_first_bag() else ""
 		if not name.is_empty():
 			product = NamedProduct.new(name, _reference)
-		revenue = BAG_PRICE
+		delivered = true
+		revenue += BAG_PRICE
 		return true
 
+	func _requires_named_piece(product_name: String) -> bool:
+		return is_reorder() or (is_first_bag() and not normalized_name(product_name).is_empty())
+
 	func _sale_piece_reason(sheet: SheetModel) -> String:
-		if revenue != 0:
+		if delivered:
 			return "closed"
 		var reason := SaleModel._quality_reason(sheet)
 		if reason != "":
