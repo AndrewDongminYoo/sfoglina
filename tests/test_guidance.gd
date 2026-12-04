@@ -114,7 +114,7 @@ func _cutting_states(tree: SceneTree) -> void:
 	expect(_message(scene).contains("칼"), "layout introduces cutting")
 	scene._cutting.clear()
 	expect(_message(scene).contains("이번 주문 다시 만들기"), "no remaining dough offers a real recovery")
-	var sheet := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	var sheet := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
 	var piece: SheetMesh = scene._cutting._add_piece(sheet, Vector3.ZERO)
 	scene._cutting.press(Vector2.ZERO, false)
 	scene._cutting.release()
@@ -182,7 +182,7 @@ func _recovery_states(tree: SceneTree) -> void:
 	var small: SheetMesh = scene._cutting._add_piece(narrow, Vector3.ZERO)
 	scene._cutting._add_piece(narrow, Vector3(0.06, 0, 0))
 	expect(_message(scene).contains("이번 주문 다시 만들기"), "two 4 cm strips offer a same-order retry")
-	var valid := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	var valid := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
 	scene._cutting._add_piece(valid, Vector3(0.14, 0, 0))
 	scene._cutting.selected = small
 	expect(
@@ -259,7 +259,7 @@ func _guided_sale(tree: SceneTree) -> void:
 	var piece := Actions.longest(scene)
 	expect(piece != null, "guided dough supplies 75 mm strip")
 	if piece != null:
-		Actions.across(scene, piece, 0.25)
+		Actions.across(scene, piece, 0.22)
 	scene._knife_button.set_pressed_no_signal(false)
 	var candidate: SheetMesh = null
 	for cut_piece in scene._cutting.pieces:
@@ -317,7 +317,7 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 	)
 	var guide := scene.find_child("FirstSaleGuide", true, false) as Label
 	expect(toggle.visible and not guide.visible, "second order hides instructions by default")
-	expect(scene._order.text.contains("24~25"), "order specifications stay visible")
+	expect(scene._order.text.contains("19~24"), "order specifications stay visible")
 	var moisture: PackedFloat32Array = scene._roller.sheet.moisture.duplicate()
 	for frame in 120:
 		scene._physics_process(1.0)
@@ -326,7 +326,7 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 	await tree.process_frame
 	_click(tree, toggle.get_global_rect().get_center())
 	expect(guide.visible and guide.text.contains("시계 방향"), "help reopens on the current action")
-	var valid := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	var valid := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
 	_replace(scene, valid)
 	expect(scene._lay_out(), "second order uses the regular lay-out control")
 	Actions.settle(scene)
@@ -359,7 +359,7 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 
 func _retry_after_small_cut(scene: Play, tree: SceneTree) -> void:
 	scene._prepare_order()
-	var sheet := SheetModel.create(15, 50, 0.005, 0.0008, 1.0, 1.0)
+	var sheet := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
 	_replace(scene, sheet)
 	expect(scene._lay_out(), "second attempt sheet lays out before the cut")
 	Actions.settle(scene)
@@ -382,12 +382,12 @@ func _reuse_first_sheet(tree: SceneTree) -> void:
 	tree.root.add_child(scene)
 	scene.set_physics_process(false)
 	await tree.process_frame
-	var sheet := SheetModel.create(15, 100, 0.005, 0.0007, 1.0, 1.0)
+	var sheet := SheetModel.create(15, 88, 0.005, 0.0007, 1.0, 1.0)
 	_replace(scene, sheet)
 	expect(scene._lay_out(), "one sheet lays out for both orders")
 	Actions.settle(scene)
 	scene._knife_button.set_pressed_no_signal(true)
-	Actions.across(scene, scene._cutting.pieces[0], 0.25)
+	Actions.across(scene, scene._cutting.pieces[0], 0.22)
 	scene._knife_button.set_pressed_no_signal(false)
 	var cuts: Array[SheetMesh] = scene._cutting.pieces.duplicate()
 	expect(cuts.size() == 2, "one sheet makes two lasagna pieces")
@@ -422,7 +422,7 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 		return
 	var place: CuttingPlace = scene._cutting
 	var spot := Vector3(-0.04, 0.0, 0.20)
-	var scrap := place._add_piece(_weighted_sheet(0.25), spot)
+	var scrap := place._add_piece(_weighted_sheet(0.08), spot)
 	var prior: SheetModel = scene._roller.sheet
 	await tree.process_frame
 	_click(tree, supply.get_global_rect().get_center())
@@ -438,11 +438,11 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 
 	_click(tree, scene._camera.unproject_position(scrap.global_position))
 	expect(place.selected == scrap, "old cuts can still be selected with fresh dough in the roller")
-	expect(scene._selection.text.contains("25.0 g"), "selection shows estimated piece weight")
+	expect(scene._selection.text.contains("8.0 g"), "selection shows estimated piece weight")
 	await tree.process_frame
 	_click(tree, scene._pack_button.get_global_rect().get_center())
 	expect(not place.pieces.has(scrap), "free packing transfers the selected piece")
-	expect(scene._order.text.contains("25.0"), "packed weight appears in the order panel")
+	expect(scene._order.text.contains("8.0"), "packed weight appears in the order panel")
 	expect(scene._deliver_button.disabled and not scene._deliver(), "light bag cannot be delivered")
 
 	var bad := _weighted_sheet(0.12)
@@ -451,19 +451,19 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 	_click(tree, scene._camera.unproject_position(rejected.global_position))
 	expect(not scene._pack_selected(), "free sale rejects damaged dough")
 	expect(place.pieces.has(rejected), "damaged dough stays on the bench")
-	expect(scene._order.text.contains("25.0"), "refusal leaves the bag unchanged")
+	expect(scene._order.text.contains("8.0"), "refusal leaves the bag unchanged")
 	place.take_piece(rejected)
 	rejected.queue_free()
 
-	var second := place._add_piece(_weighted_sheet(0.549), spot)
+	var second := place._add_piece(_weighted_sheet(0.119), spot)
 	_click(tree, scene._camera.unproject_position(second.global_position))
 	expect(scene._pack_selected(), "a second sound piece joins the same bag")
-	expect(scene._deliver_button.disabled, "79.9 g remains below the threshold")
+	expect(scene._deliver_button.disabled, "19.9 g remains below the threshold")
 	expect(not scene._counter.sealed, "an underweight bag has no sticker")
 	var third := place._add_piece(_weighted_sheet(0.003), spot)
 	_click(tree, scene._camera.unproject_position(third.global_position))
 	expect(scene._pack_selected(), "one more piece reaches the minimum")
-	expect(not scene._deliver_button.disabled, "a bag over 80 g can be delivered")
+	expect(not scene._deliver_button.disabled, "a bag over 20 g can be delivered")
 	expect(scene._counter.sealed, "a deliverable bag gets its sticker")
 	await tree.process_frame
 	_click(tree, scene._deliver_button.get_global_rect().get_center())

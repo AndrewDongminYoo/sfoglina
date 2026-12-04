@@ -3,8 +3,11 @@ extends "res://scenes/workbench.gd"
 const Counter := preload("res://presentation/sale_counter.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
 const PLAY_CUTTING_VIEW: Array[Vector3] = [Vector3(0.26, 0.82, 0.79), Vector3(-0.06, 0.0, 0.30)]
+const PACK_FLIGHT_FRAMES := 14
+const PACK_FLIGHT_TARGET := Vector3(0.32, 0.16, 0.55)
 const REASONS := {
 	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
+	"different_outline": "먼저 담은 면과 모양이 달라요.",
 	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
 	"empty": "포장할 면을 골라 주세요.",
 	"layers": "반죽의 층이 붙지 않았어요.",
@@ -12,8 +15,30 @@ const REASONS := {
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
 	"piece_area": "5 cm² 이상인 조각을 담아 주세요.",
 	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
-	"size": "24~25 × 5.5~8 cm 정도의 면이 필요해요.",
+	"size": "19~24 × 5.5~8 cm 정도의 면이 필요해요.",
 	"thickness": "두께가 1 mm보다 얇아야 해요.",
+	"too_long": "먼저 담은 면보다 길이가 길어요.",
+	"too_narrow": "먼저 담은 면보다 폭이 좁아요.",
+	"too_short": "먼저 담은 면보다 길이가 짧아요.",
+	"too_thick": "먼저 담은 면보다 두꺼워요.",
+	"too_thin": "먼저 담은 면보다 얇아요.",
+	"too_wide": "먼저 담은 면보다 폭이 넓어요.",
+}
+const REORDER_REASONS := {
+	"different_outline": "지난번 면과 모양이 달라요.",
+	"different_shape": "지난번에 판 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
+	"too_long": "지난번 면보다 길이가 길어요.",
+	"too_narrow": "지난번 면보다 폭이 좁아요.",
+	"too_short": "지난번 면보다 길이가 짧아요.",
+	"too_thick": "지난번 면보다 두꺼워요.",
+	"too_thin": "지난번 면보다 얇아요.",
+	"too_wide": "지난번 면보다 폭이 넓어요.",
+}
+
+const SHAPE_REACTIONS := {
+	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
+	"pappardelle": "이건 파파르델레군요? 딱 좋네요!",
+	"tagliatelle": "이건 탈리아텔레군요? 딱 좋네요!",
 }
 
 var _sale := SaleModel.new()
@@ -21,6 +46,7 @@ var _free_sale := SaleModel.FreeSale.new()
 var _dough_button := Button.new()
 var _view_button := Button.new()
 var _pack_button := Button.new()
+var _pack_all_button := Button.new()
 var _deliver_button := Button.new()
 var _next_order_button := Button.new()
 var _retry_order_button := Button.new()
@@ -38,6 +64,8 @@ var _guide := Label.new()
 var _guide_button := Button.new()
 var _second_order := false
 var _free_cutting_view := false
+var _free_dry_elapsed := 0.0
+var _pack_flights: Array[Dictionary] = []
 
 
 func _build_world() -> void:
@@ -48,19 +76,23 @@ func _build_world() -> void:
 	add_child(_measure)
 	_outline.name = "SelectionOutline"
 	var border := ImmediateMesh.new()
-	border.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	for corner in [
-		Vector2(-0.5, -0.5),
-		Vector2(0.5, -0.5),
-		Vector2(0.5, 0.5),
-		Vector2(-0.5, 0.5),
-		Vector2(-0.5, -0.5)
-	]:
-		border.surface_add_vertex(Vector3(corner.x, 0.0, corner.y))
+	border.surface_begin(Mesh.PRIMITIVE_LINES)
+	for half in [0.5, 0.485]:
+		var corners := [
+			Vector2(-half, -half),
+			Vector2(half, -half),
+			Vector2(half, half),
+			Vector2(-half, half),
+		]
+		for i in corners.size():
+			var a: Vector2 = corners[i]
+			var b: Vector2 = corners[(i + 1) % corners.size()]
+			border.surface_add_vertex(Vector3(a.x, 0.0, a.y))
+			border.surface_add_vertex(Vector3(b.x, 0.0, b.y))
 	border.surface_end()
 	_outline.mesh = border
 	var ink := StandardMaterial3D.new()
-	ink.albedo_color = Color(0.12, 0.3, 0.28)
+	ink.albedo_color = Color(0.98, 0.72, 0.22)
 	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_outline.material_override = ink
 	_outline.hide()
@@ -114,6 +146,10 @@ func _build_panel() -> void:
 	_pack_button.text = "선택한 면 봉투에 담기"
 	_pack_button.pressed.connect(_pack_selected)
 	controls.add_child(_pack_button)
+	_pack_all_button.name = "PackMatching"
+	_pack_all_button.text = "비슷한 면 모두 담기"
+	_pack_all_button.pressed.connect(_pack_matching)
+	controls.add_child(_pack_all_button)
 	_result.custom_minimum_size.x = 280
 	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.add_child(_result)
@@ -159,12 +195,67 @@ func _build_panel() -> void:
 
 
 func _reset() -> void:
+	_clear_pack_flights()
 	_second_order = false
 	_free_cutting_view = false
+	_free_dry_elapsed = 0.0
 	_free_sale = SaleModel.FreeSale.new()
 	_product_name.clear()
 	_reorder_dialogue.clear()
 	_prepare_order()
+
+
+func _physics_process(delta: float) -> void:
+	if _is_free_sale() and not _roller.in_pass():
+		_advance_free_drying(delta)
+	super._physics_process(delta)
+
+
+func _advance_free_drying(seconds: float) -> void:
+	_free_dry_elapsed += seconds
+	if _free_dry_elapsed < 1.0:
+		return
+	var elapsed := _free_dry_elapsed
+	_free_dry_elapsed = 0.0
+	if not _is_laid_out():
+		_sheet_mesh.sheet.dry(elapsed, false)
+		_sheet_mesh.refresh_state()
+	_cutting.dry(elapsed)
+
+
+func _frame() -> void:
+	super._frame()
+	_advance_pack_flights()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if (
+			button.button_index == MOUSE_BUTTON_LEFT
+			and button.pressed
+			and button.double_click
+			and not _knife_button.button_pressed
+			and _can_use_cutting_place()
+		):
+			if _cutting.press(_bench_point(button.position), false):
+				_cutting.release()
+				_pack_selected()
+				return
+	elif event is InputEventKey:
+		var key := event as InputEventKey
+		if (
+			key.pressed
+			and not key.echo
+			and not _product_name.has_focus()
+			and (
+				key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER
+			)
+			and _can_pack_selected()
+		):
+			_pack_selected()
+			return
+	super._unhandled_input(event)
 
 
 func _is_free_sale() -> bool:
@@ -248,6 +339,8 @@ func _clear_order_sale(guide_open: bool) -> void:
 
 
 func _prepare_order(guide_open := false) -> void:
+	_clear_pack_flights()
+	_free_dry_elapsed = 0.0
 	_clear_order_sale(guide_open)
 	_release()
 	_dialing = false
@@ -332,9 +425,10 @@ func _pack_selected() -> bool:
 		var assessment := SaleModel.assess(piece.sheet)
 		reason = assessment.quality if assessment.quality != "" else assessment.order
 	if reason != "":
-		_result.text = REASONS[reason]
-		if free and _free_sale.is_reorder() and reason == "different_shape":
-			_result.text = "지난번에 판 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요."
+		if free and _free_sale.is_reorder() and REORDER_REASONS.has(reason):
+			_result.text = REORDER_REASONS[reason]
+		else:
+			_result.text = REASONS[reason]
 		return false
 	if not _cutting.take_piece(piece):
 		return false
@@ -346,16 +440,145 @@ func _pack_selected() -> bool:
 		_cutting.pieces.append(piece)
 		_cutting.selected = piece
 		return false
-	piece.queue_free()
+	_start_pack_flight(piece)
+	_audio.play_pack()
 	_result.text = "면 한 장을 봉투에 담았어요."
 	_refresh_sale()
 	return true
+
+
+func _batch_pack_candidates() -> Array[SheetMesh]:
+	var result: Array[SheetMesh] = []
+	if (
+		not _is_free_sale()
+		or _free_sale.delivered
+		or _cutting.busy()
+		or _cutting.moving()
+		or _knife_button.button_pressed
+		or not _cutting.has_pieces()
+	):
+		return result
+	var name := _product_name.text
+	if _free_sale.is_reorder():
+		for piece in _cutting.pieces:
+			if _free_sale.pack_reason(piece.sheet, name) == "":
+				result.append(piece)
+		return result
+	var selected := _cutting.selected
+	var has_selected := is_instance_valid(selected) and _cutting.pieces.has(selected)
+	if has_selected:
+		if _free_sale.pack_reason(selected.sheet, name) != "":
+			return result
+		result.append(selected)
+		var ref := SaleModel.PieceProfile.new(selected.sheet)
+		for piece in _cutting.pieces:
+			if piece == selected:
+				continue
+			if (
+				_free_sale.pack_reason(piece.sheet, name) == ""
+				and SaleModel.FreeSale.matches_profile(piece.sheet, ref)
+			):
+				result.append(piece)
+		return result
+	var named := not SaleModel.FreeSale.normalized_name(name).is_empty()
+	var seed_ref: SaleModel.PieceProfile = null
+	for piece in _cutting.pieces:
+		if _free_sale.pack_reason(piece.sheet, name) != "":
+			continue
+		if named:
+			if seed_ref == null:
+				seed_ref = SaleModel.PieceProfile.new(piece.sheet)
+				result.append(piece)
+			elif SaleModel.FreeSale.matches_profile(piece.sheet, seed_ref):
+				result.append(piece)
+		else:
+			result.append(piece)
+	return result
+
+
+func _pack_matching() -> int:
+	var candidates := _batch_pack_candidates()
+	if candidates.is_empty():
+		return 0
+	var packed_count := 0
+	var name := _product_name.text
+	for piece in candidates:
+		if _free_sale.pack_reason(piece.sheet, name) != "":
+			continue
+		if not _cutting.take_piece(piece):
+			continue
+		if not _free_sale.pack(piece.sheet, name):
+			_cutting.add_child(piece)
+			_cutting.pieces.append(piece)
+			continue
+		_start_pack_flight(piece, mini(packed_count * 2, 16))
+		packed_count += 1
+	if packed_count == 0:
+		return 0
+	_audio.play_pack()
+	_result.text = (
+		"면 한 장을 봉투에 담았어요." if packed_count == 1 else "면 %d장을 한꺼번에 봉투에 담았어요." % packed_count
+	)
+	_refresh_sale()
+	return packed_count
+
+
+func _start_pack_flight(piece: SheetMesh, delay: int = 0) -> void:
+	add_child(piece)
+	(
+		_pack_flights
+		. append(
+			{
+				"delay": delay,
+				"from_pos": piece.position,
+				"from_scale": piece.scale,
+				"frames_left": PACK_FLIGHT_FRAMES,
+				"piece": piece,
+			}
+		)
+	)
+
+
+func _advance_pack_flights() -> void:
+	var kept: Array[Dictionary] = []
+	for flight in _pack_flights:
+		var piece: SheetMesh = flight["piece"]
+		if not is_instance_valid(piece):
+			continue
+		var wait: int = flight["delay"]
+		if wait > 0:
+			flight["delay"] = wait - 1
+			kept.append(flight)
+			continue
+		var left: int = flight["frames_left"] - 1
+		flight["frames_left"] = left
+		if left <= 0:
+			piece.queue_free()
+			continue
+		var t := smoothstep(0.0, 1.0, 1.0 - float(left) / PACK_FLIGHT_FRAMES)
+		var from_pos: Vector3 = flight["from_pos"]
+		var from_scale: Vector3 = flight["from_scale"]
+		var arc := Vector3(0.0, sin(PI * t) * 0.08, 0.0)
+		piece.position = from_pos.lerp(PACK_FLIGHT_TARGET, t) + arc
+		piece.scale = from_scale.lerp(from_scale * 0.25, t)
+		kept.append(flight)
+	_pack_flights = kept
+
+
+func _clear_pack_flights() -> void:
+	for flight in _pack_flights:
+		var piece: SheetMesh = flight["piece"]
+		if is_instance_valid(piece):
+			piece.queue_free()
+	_pack_flights.clear()
 
 
 func _deliver() -> bool:
 	if _is_free_sale():
 		if not _free_sale.deliver(_product_name.text):
 			return false
+		_audio.play_deliver()
+		_counter.trigger_celebration()
 		_result.text = "면 한 봉투를 팔았어요."
 		if _free_sale.is_first_bag() and _free_sale.product != null:
 			_product_name.text = _free_sale.product.name
@@ -364,6 +587,8 @@ func _deliver() -> bool:
 		return true
 	if not _sale.deliver():
 		return false
+	_audio.play_deliver()
+	_counter.trigger_celebration()
 	_result.text = "판매를 마쳤어요.\n"
 	_result.text += ("이제 자유롭게 만들고 팔 수 있어요." if _second_order else "남은 면은 다음 주문에도 쓸 수 있어요.")
 	_refresh_sale()
@@ -387,6 +612,21 @@ func _refresh_sale() -> void:
 	var selected := is_instance_valid(piece) and _cutting.pieces.has(piece)
 	var free := _is_free_sale()
 	_pack_button.disabled = not _can_pack_selected()
+	var batch_candidates: Array[SheetMesh] = []
+	if free:
+		batch_candidates = _batch_pack_candidates()
+	_pack_all_button.visible = free
+	_pack_all_button.disabled = batch_candidates.is_empty()
+	var batch_label := "모두 봉투에 담기"
+	if _free_sale.is_reorder():
+		batch_label = "맞는 면 모두 담기"
+	elif selected:
+		batch_label = "비슷한 면 모두 담기"
+	_pack_all_button.text = (
+		"%s (%d)" % [batch_label, batch_candidates.size()]
+		if not batch_candidates.is_empty()
+		else batch_label
+	)
 	_deliver_button.text = ("손님에게 건네기 · %d" % SaleModel.FreeSale.BAG_PRICE if free else "손님에게 건네기")
 	_deliver_button.disabled = (
 		not _free_sale.can_deliver(_product_name.text)
@@ -444,12 +684,14 @@ func _refresh_sale() -> void:
 	if free:
 		_refresh_free_counter()
 	else:
+		_counter.customer_kind = Counter.CustomerKind.FIRST
+		_counter.portrait_index = 1 if _second_order else 0
 		_counter.packed = _sale.bag != null
 		_counter.sold = _sale.sales != 0
 		_order.text = (
 			"고마워요! 집에서 맛있게 구워 먹을게요."
 			if _sale.sales != 0
-			else "라자냐 한 봉투 주세요.\n24~25 × 5.5~8 cm, 1 mm보다 얇게요."
+			else "라자냐 한 봉투 주세요.\n19~24 × 5.5~8 cm, 1 mm보다 얇게요."
 		)
 	_counter.sealed = _counter.sold or not _deliver_button.disabled
 	_counter.queue_redraw()
@@ -461,28 +703,52 @@ func _refresh_free_counter() -> void:
 	var grams := _free_sale.packed_grams
 	if not sold and not _free_sale.can_deliver():
 		grams = minf(grams, minimum - 0.1)
+	if _free_sale.is_reorder():
+		_counter.customer_kind = Counter.CustomerKind.RETURNING
+		_counter.portrait_index = 2
+	elif _free_sale.is_first_bag():
+		_counter.customer_kind = Counter.CustomerKind.FIRST
+		_counter.portrait_index = 2
+	else:
+		_counter.customer_kind = Counter.CustomerKind.ANONYMOUS
+		_counter.portrait_index = 1
 	_counter.packed = not sold and grams > 0.0
 	_counter.sold = sold
 	var request := "자유 판매"
 	if _free_sale.is_reorder():
 		var profile := _free_sale.product.reference
 		request = (
-			"고마워요! 이번에도 맛있게 먹을게요."
+			"역시 이 맛이에요! 다음에도 또 올게요."
 			if sold
 			else (
-				"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · 윤곽 채움 %.1f%%"
+				"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · %s"
 				% [
 					profile.width * 100.0,
 					profile.length * 100.0,
 					profile.mean_thickness * 1000.0,
-					profile.coverage * 100.0
+					_outline_label(profile.coverage)
 				]
 			)
 		)
+	elif sold:
+		if _free_sale.is_first_bag() and _free_sale.product != null:
+			request = "‘%s’? 처음 듣는 이름인데, 맛있겠네요." % _free_sale.product.name
+		elif SHAPE_REACTIONS.has(_free_sale.recognized_shape):
+			request = SHAPE_REACTIONS[_free_sale.recognized_shape]
+		else:
+			request = "고마워요! 집에서 맛있게 먹어 볼게요."
 	_order.text = (
 		"%s\n봉투 %.1f / %.0f g\n재료비 %d · 판매 수입 %d"
 		% [request, grams, minimum, _free_sale.expenses, _free_sale.revenue]
 	)
+
+
+static func _outline_label(coverage: float) -> String:
+	if coverage >= 0.95:
+		return "반듯한 모양"
+	if coverage >= 0.80:
+		return "모서리가 둥근 모양"
+	return "굴곡진 모양"
 
 
 func _refresh_guide() -> void:

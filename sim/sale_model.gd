@@ -2,6 +2,16 @@ class_name SaleModel
 extends RefCounted
 
 const LASAGNA_THICKNESS_LIMIT := 0.001
+const LASAGNA_SHORT_MIN := 0.054
+const LASAGNA_SHORT_MAX := 0.081
+const LASAGNA_LONG_MIN := 0.189
+const LASAGNA_LONG_MAX := 0.241
+const RIBBON_THICKNESS_LIMIT := 0.0012
+const RIBBON_LONG_MIN := 0.179
+const TAGLIATELLE_SHORT_MIN := 0.0045
+const TAGLIATELLE_SHORT_MAX := 0.0125
+const PAPPARDELLE_SHORT_MIN := 0.0145
+const PAPPARDELLE_SHORT_MAX := 0.0355
 
 var bag: SheetModel = null
 var sales := 0
@@ -14,13 +24,49 @@ static func assess(sheet: SheetModel) -> Dictionary:
 		return {"accepted": false, "order": "empty", "quality": "empty", "shape": ""}
 	var form_reason := _lasagna_form_reason(sheet)
 	var order := "thickness" if sheet.thickest() >= LASAGNA_THICKNESS_LIMIT else form_reason
-	var shape := "lasagna" if form_reason == "" else ""
+	var shape := "lasagna" if form_reason == "" else recognize_pasta(sheet)
 	return {
 		"accepted": quality == "" and order == "",
 		"order": order,
 		"quality": quality,
 		"shape": shape
 	}
+
+
+## Recognize a familiar straight-cut pasta form from its occupied bounds, outline, and thickness.
+static func recognize_pasta(sheet: SheetModel) -> String:
+	if sheet == null or sheet.present.is_empty() or not sheet.present.has(1):
+		return ""
+	var bounds := footprint(sheet)
+	if not _is_filled_rectangle(sheet, bounds):
+		return ""
+	var width := bounds.size.x * sheet.cell_width
+	var length := bounds.size.y * sheet.cell_length
+	var short_side := minf(width, length)
+	var long_side := maxf(width, length)
+	if not (is_finite(short_side) and is_finite(long_side)):
+		return ""
+	var thickest := sheet.thickest()
+	if (
+		thickest < LASAGNA_THICKNESS_LIMIT
+		and short_side >= LASAGNA_SHORT_MIN - 1e-9
+		and short_side <= LASAGNA_SHORT_MAX + 1e-9
+		and long_side >= LASAGNA_LONG_MIN - 1e-9
+		and long_side <= LASAGNA_LONG_MAX + 1e-9
+	):
+		return "lasagna"
+	if thickest < RIBBON_THICKNESS_LIMIT and long_side >= RIBBON_LONG_MIN - 1e-9:
+		if (
+			short_side >= TAGLIATELLE_SHORT_MIN - 1e-9
+			and short_side <= TAGLIATELLE_SHORT_MAX + 1e-9
+		):
+			return "tagliatelle"
+		if (
+			short_side >= PAPPARDELLE_SHORT_MIN - 1e-9
+			and short_side <= PAPPARDELLE_SHORT_MAX + 1e-9
+		):
+			return "pappardelle"
+	return ""
 
 
 static func _lasagna_form_reason(sheet: SheetModel) -> String:
@@ -33,17 +79,25 @@ static func _lasagna_form_reason(sheet: SheetModel) -> String:
 	if not (
 		is_finite(short_side)
 		and is_finite(long_side)
-		and short_side >= 0.054 - 1e-9
-		and short_side <= 0.081 + 1e-9
-		and long_side >= 0.239 - 1e-9
-		and long_side <= 0.251 + 1e-9
+		and short_side >= LASAGNA_SHORT_MIN - 1e-9
+		and short_side <= LASAGNA_SHORT_MAX + 1e-9
+		and long_side >= LASAGNA_LONG_MIN - 1e-9
+		and long_side <= LASAGNA_LONG_MAX + 1e-9
 	):
 		return "size"
+	if not _is_filled_rectangle(sheet, bounds):
+		return "rectangle"
+	return ""
+
+
+static func _is_filled_rectangle(sheet: SheetModel, bounds: Rect2i) -> bool:
+	if not bounds.has_area():
+		return false
 	for row in range(bounds.position.y, bounds.end.y):
 		for column in range(bounds.position.x, bounds.end.x):
 			if sheet.present[sheet.index(row, column)] == 0:
-				return "rectangle"
-	return ""
+				return false
+	return true
 
 
 ## Occupied cell bounds; empty padding outside the dough is not part of its size.
@@ -145,7 +199,7 @@ class FreeSale:
 	const DOUGH_COST := 1
 	## At 1.00 g/cm³, a cubic meter of dough weighs one million grams.
 	const GRAMS_PER_CUBIC_METER := 1_000_000.0
-	const MINIMUM_GRAMS := 80.0
+	const MINIMUM_GRAMS := 20.0
 	const MINIMUM_NAMED_AREA := 0.0005  # 5 cm² in square meters.
 	const COVERAGE_TOLERANCE := 0.10
 	const DIMENSION_TOLERANCE := 0.20
@@ -158,9 +212,11 @@ class FreeSale:
 	var delivered := false
 	var packed_grams := 0.0
 	var product: NamedProduct
+	var recognized_shape := ""
 	var revenue := 0
 	var _bag_can_be_named := true
 	var _bag_kind := BagKind.FIRST
+	var _packed_count := 0
 	var _reference: PieceProfile
 
 	static func grams(sheet: SheetModel) -> float:
@@ -197,6 +253,12 @@ class FreeSale:
 			_bag_can_be_named = reason == ""
 			if _bag_can_be_named and _reference == null:
 				_reference = profile
+		var shape := SaleModel.recognize_pasta(sheet)
+		if _packed_count == 0:
+			recognized_shape = shape
+		elif recognized_shape != shape:
+			recognized_shape = ""
+		_packed_count += 1
 		packed_grams += grams(sheet)
 		return true
 
@@ -218,6 +280,8 @@ class FreeSale:
 		_bag_kind = BagKind.ANONYMOUS if is_first_bag() else BagKind.REORDER
 		delivered = false
 		packed_grams = 0.0
+		recognized_shape = ""
+		_packed_count = 0
 		_bag_can_be_named = true
 		_reference = product.reference if is_reorder() else null
 		return true
@@ -257,15 +321,36 @@ class FreeSale:
 			return "piece_area"
 		if _reference == null:
 			return ""
-		if not (
-			_within_dimension(profile.width, _reference.width)
-			and _within_dimension(profile.length, _reference.length)
-			and _within_dimension(profile.mean_thickness, _reference.mean_thickness)
-			and absf(profile.coverage - _reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
-		):
-			return "different_shape"
+		for axis in [
+			[profile.width, _reference.width, "too_narrow", "too_wide"],
+			[profile.length, _reference.length, "too_short", "too_long"],
+			[profile.mean_thickness, _reference.mean_thickness, "too_thin", "too_thick"],
+		]:
+			var diff := _dimension_mismatch(axis[0], axis[1])
+			if diff != 0:
+				return axis[2] if diff < 0 else axis[3]
+		if absf(profile.coverage - _reference.coverage) > COVERAGE_TOLERANCE + 1e-9:
+			return "different_outline"
 		return ""
 
-	static func _within_dimension(value: float, expected: float) -> bool:
+	static func matches_profile(sheet: SheetModel, reference: PieceProfile) -> bool:
+		if SaleModel._quality_reason(sheet) != "" or reference == null:
+			return false
+		var profile := PieceProfile.new(sheet)
+		if profile.area < MINIMUM_NAMED_AREA - 1e-12:
+			return false
+		return (
+			_dimension_mismatch(profile.width, reference.width) == 0
+			and _dimension_mismatch(profile.length, reference.length) == 0
+			and _dimension_mismatch(profile.mean_thickness, reference.mean_thickness) == 0
+			and absf(profile.coverage - reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
+		)
+
+	static func _dimension_mismatch(value: float, expected: float) -> int:
 		# Allow roundoff from cell dimensions and single-precision thickness.
-		return absf(value - expected) <= expected * DIMENSION_TOLERANCE + 1e-9
+		var margin := expected * DIMENSION_TOLERANCE + 1e-9
+		if value < expected - margin:
+			return -1
+		if value > expected + margin:
+			return 1
+		return 0
