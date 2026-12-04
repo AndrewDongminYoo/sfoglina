@@ -54,6 +54,7 @@ const CUTTING_VIEW: Array[Vector3] = [Vector3(0.05, 1.0, 0.75), Vector3(-0.25, 0
 
 var _sheet_mesh := SheetMesh.new()
 var _rig := RollerRig.new()
+var _audio := WorkshopAudio.new()
 var _roller: RollerModel
 var _camera := Camera3D.new()
 var _cutting_camera_view := CUTTING_VIEW
@@ -136,7 +137,9 @@ func _build_world() -> void:
 	_cutting.bench = Rect2(
 		BENCH_EDGE_X - BENCH_SIZE.x, -BENCH_SIZE.z * 0.5, BENCH_SIZE.x, BENCH_SIZE.z
 	)
+	_cutting.piece_cut.connect(_audio.play_cut)
 	add_child(_cutting)
+	add_child(_audio)
 
 	# In front of the machine on the crank side, looking down: the crank orbit
 	# shows as a wide ellipse and the sheet that comes out faces the camera.
@@ -169,6 +172,7 @@ func _reset() -> void:
 func _load_fresh_dough() -> void:
 	var sheet := SheetModel.create_hand_made(COLUMNS, ROWS, CELL, START_THICKNESS, 1.0)
 	_roller = RollerModel.new(sheet)
+	_audio.reset_crank()
 	_sheet_mesh.set_sheet(sheet)
 	_insert(_sheet_mesh)
 	_place_sheet()
@@ -423,8 +427,13 @@ func _frame() -> void:
 		_animate_feed_again()
 		_place_sheet()
 		return
-	if not _holding and not _folding and _roller.advance(GRID_STEP):
-		_sheet_mesh.rebuild()
+	if not _holding and not _folding:
+		var turned_before := _roller.turned
+		if _roller.advance(GRID_STEP):
+			_sheet_mesh.rebuild()
+		var turned_delta := _roller.turned - turned_before
+		if turned_delta > 0.0:
+			_audio.on_crank_turned(turned_delta, _roller.crank_load(), _roller.slipping())
 	var grid := _sheet_mesh.grid
 	if _roller.loaded:
 		grid.feed(PackedVector2Array(ENTRY_PATH), _roller.fed)
@@ -492,6 +501,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_press(button.position)
 			else:
 				_release()
+		elif (
+			button.pressed
+			and (
+				button.button_index == MOUSE_BUTTON_WHEEL_UP
+				or button.button_index == MOUSE_BUTTON_WHEEL_DOWN
+			)
+		):
+			_scroll_dial(1 if button.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
 	elif event is InputEventMouseMotion:
 		var motion := event as InputEventMouseMotion
 		if _cutting.busy():
@@ -508,11 +525,32 @@ func _unhandled_input(event: InputEvent) -> void:
 			_gesture_mouse = motion.position
 		elif _dialing:
 			var dial_hub := _camera.unproject_position(_rig.dial_position())
+			var before_dial := _roller.dial
 			_roller.dial_gesture(
 				RollerModel.angle_delta(dial_hub, _gesture_mouse, motion.position, DIAL_DEAD_RADIUS)
 			)
+			if _roller.dial != before_dial:
+				_audio.play_dial()
 			_gesture_mouse = motion.position
 			_place_sheet()
+
+
+func _scroll_dial(steps: int) -> void:
+	if (
+		_viewing_cutting
+		or _is_laid_out()
+		or _feed_frames_left > 0
+		or _roller.in_pass()
+		or _holding
+		or _folding
+		or _cranking
+	):
+		return
+	var before_dial := _roller.dial
+	_roller.turn_dial(steps)
+	if _roller.dial != before_dial:
+		_audio.play_dial()
+		_place_sheet()
 
 
 ## The crank and the dial are hit-tested before the sheet. The sheet is lifted only

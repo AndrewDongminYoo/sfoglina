@@ -95,11 +95,11 @@ static func make_lasagna(scene: Node3D) -> SheetMesh:
 	if wide == null:
 		printerr("ACTION: no 75 mm piece after cut")
 		return null
-	across(scene, wide, 0.25)
+	across(scene, wide, 0.22)
 	scene._knife_button.set_pressed_no_signal(false)
 	for piece in scene._cutting.pieces:
 		if (
-			absf(piece.sheet.length() - 0.25) < 0.001
+			absf(piece.sheet.length() - 0.22) < 0.001
 			and is_equal_approx(piece.sheet.width(), 0.075)
 		):
 			return piece

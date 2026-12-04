@@ -19,28 +19,29 @@ func run(tree: SceneTree) -> void:
 	await _selection_outline(tree)
 	await _rolled_sheet_sale(tree)
 	await _review_cases(tree)
+	await _feedback_and_shortcuts(tree)
 
 
-func _sheet(width: float = 0.075, length: float = 0.25) -> SheetModel:
-	var sheet := SheetModel.create(15, 50, 0.005, 0.0006, 1.0, 1.0)
+func _sheet(width: float = 0.075, length: float = 0.22) -> SheetModel:
+	var sheet := SheetModel.create(15, 44, 0.005, 0.0006, 1.0, 1.0)
 	sheet.cell_width = width / 15
-	sheet.cell_length = length / 50
+	sheet.cell_length = length / 44
 	return sheet
 
 
 func _dimensions() -> void:
-	for pair in [Vector2(0.055, 0.24), Vector2(0.08, 0.25), Vector2(0.25, 0.075)]:
+	for pair in [Vector2(0.055, 0.19), Vector2(0.08, 0.24), Vector2(0.22, 0.075)]:
 		expect(SaleModel.assess(_sheet(pair.x, pair.y)).accepted, "accepted size %s" % pair)
 	for pair in [
-		Vector2(0.05, 0.25), Vector2(0.085, 0.25), Vector2(0.075, 0.235), Vector2(0.075, 0.255)
+		Vector2(0.05, 0.22), Vector2(0.085, 0.22), Vector2(0.075, 0.185), Vector2(0.075, 0.245)
 	]:
 		var result := SaleModel.assess(_sheet(pair.x, pair.y))
 		expect(
 			not result.accepted and result.quality == "" and result.order != "",
 			"sound dough can miss the order size %s" % pair
 		)
-	expect(SaleModel.assess(_sheet(0.075, 0.2508)).accepted, "submillimeter cut tolerance")
-	expect(not SaleModel.assess(_sheet(0.075, 0.2512)).accepted, "outside cut tolerance")
+	expect(SaleModel.assess(_sheet(0.075, 0.2408)).accepted, "submillimeter cut tolerance")
+	expect(not SaleModel.assess(_sheet(0.075, 0.2412)).accepted, "outside cut tolerance")
 
 
 func _quality() -> void:
@@ -124,13 +125,13 @@ func _sale_once() -> void:
 
 func _free_bag_boundary() -> void:
 	var bag := SaleModel.FreeSale.new()
-	var sheet := SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0)
+	var sheet := SheetModel.create(10, 20, 0.005, 0.004, 1.0, 1.0)
 	var weight := SaleModel.FreeSale.grams(sheet)
-	expect(is_equal_approx(weight, 80.0), "100 by 200 by 4 mm weighs approximately 80 g")
+	expect(is_equal_approx(weight, 20.0), "50 by 100 by 4 mm weighs approximately 20 g")
 	sheet.dry(840.0, false)
 	expect(sheet.mean_moisture() < 1.0, "fixture loses moisture")
 	expect(SaleModel.FreeSale.grams(sheet) == weight, "moisture loss does not change the estimate")
-	expect(bag.pack(sheet) and bag.can_deliver(), "80 g qualifies at the boundary")
+	expect(bag.pack(sheet) and bag.can_deliver(), "20 g qualifies at the boundary")
 	expect(bag.deliver() and bag.revenue == 5, "a qualifying bag credits the sale price")
 	expect(not bag.pack(sheet) and not bag.buy_dough(), "the completed sale cannot take more dough")
 
@@ -145,25 +146,40 @@ func _named_bag() -> void:
 	for index in [0, 3, 4, 20, 23]:
 		rounded.clear_cell(index)
 	expect(bag.pack_reason(rounded, "리본") == "piece_area", "empty corners contribute no area")
-	var reference := SheetModel.create(10, 40, 0.005, 0.004, 1.0, 1.0)
+	var reference := SheetModel.create(10, 40, 0.005, 0.001, 1.0, 1.0)
 	expect(bag.pack(reference), "first piece defines the reference before the player types a name")
 	expect(bag.product == null and not bag.deliver("리본"), "underweight bag creates no product")
-	var thin := SheetModel.create(10, 40, 0.005, 0.003, 1.0, 1.0)
-	expect(not bag.pack(thin, "리본"), "named bag refuses a different thickness")
-	var stub := SheetModel.create(10, 18, 0.005, 0.004, 1.0, 1.0)
+	var thin := SheetModel.create(10, 40, 0.005, 0.0007, 1.0, 1.0)
 	expect(
-		not bag.pack(stub, "리본"), "named bag refuses a much shorter piece above the area minimum"
+		bag.pack_reason(thin, "리본") == "too_thin" and not bag.pack(thin, "리본"),
+		"named bag refuses a thinner piece with direction"
 	)
-	var near := SheetModel.create(40, 12, 0.005, 0.0048, 1.0, 1.0)
+	var thick := SheetModel.create(10, 40, 0.005, 0.0013, 1.0, 1.0)
+	expect(bag.pack_reason(thick, "리본") == "too_thick", "named bag reports a thicker piece")
+	var stub := SheetModel.create(10, 18, 0.005, 0.001, 1.0, 1.0)
+	expect(
+		bag.pack_reason(stub, "리본") == "too_short" and not bag.pack(stub, "리본"),
+		"named bag refuses a much shorter piece above the area minimum"
+	)
+	var wide := SheetModel.create(14, 40, 0.005, 0.001, 1.0, 1.0)
+	expect(bag.pack_reason(wide, "리본") == "too_wide", "named bag reports a wider piece")
+	var narrow := SheetModel.create(7, 40, 0.005, 0.001, 1.0, 1.0)
+	expect(bag.pack_reason(narrow, "리본") == "too_narrow", "named bag reports a narrower piece")
+	var long_piece := SheetModel.create(10, 50, 0.005, 0.001, 1.0, 1.0)
+	expect(bag.pack_reason(long_piece, "리본") == "too_long", "named bag reports a longer piece")
+	var near := SheetModel.create(40, 12, 0.005, 0.0012, 1.0, 1.0)
 	for row in 12:
 		for column in range(16, 20):
 			near.clear_cell(near.index(row, column))
 	expect(bag.pack_reason(near, "리본") == "", "rotation and inclusive width, thickness and outline")
 	for row in 12:
 		near.clear_cell(near.index(row, 20))
-	expect(not bag.pack(near, "리본"), "different outline is refused despite equal bounds")
-	expect(is_equal_approx(bag.packed_grams, 40.0), "refusal leaves packed weight unchanged")
-	var similar_shape := SheetModel.create(40, 12, 0.005, 0.0048, 1.0, 1.0)
+	expect(
+		bag.pack_reason(near, "리본") == "different_outline" and not bag.pack(near, "리본"),
+		"different outline is refused despite equal bounds"
+	)
+	expect(is_equal_approx(bag.packed_grams, 10.0), "refusal leaves packed weight unchanged")
+	var similar_shape := SheetModel.create(40, 12, 0.005, 0.0012, 1.0, 1.0)
 	expect(bag.pack(similar_shape), "a different but compatible piece fills the unnamed bag")
 	var full_width_space := String.chr(0x3000)
 	var nonbreaking_space := String.chr(0x00A0)
@@ -175,7 +191,7 @@ func _named_bag() -> void:
 		expect(is_equal_approx(bag.product.reference.width, 0.05), "record keeps width")
 		expect(is_equal_approx(bag.product.reference.length, 0.20), "record keeps length")
 		expect(
-			is_equal_approx(bag.product.reference.mean_thickness, 0.004), "record keeps thickness"
+			is_equal_approx(bag.product.reference.mean_thickness, 0.001), "record keeps thickness"
 		)
 		expect(is_equal_approx(bag.product.reference.coverage, 1.0), "record keeps outline")
 	expect(not bag.deliver("다른 면"), "product delivery remains one-time")
@@ -307,7 +323,7 @@ func _named_play_sale(tree: SceneTree) -> void:
 		not scene._pack_selected() and place.pieces.has(bad), "named refusal retains selected cut"
 	)
 	expect(scene._result.text.contains("5 cm²"), "named refusal tells the player the minimum")
-	var good := place._add_piece(SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO)
+	var good := place._add_piece(SheetModel.create(20, 40, 0.005, 0.001, 1.0, 1.0), Vector3.ZERO)
 	place.selected = good
 	expect(scene._pack_selected(), "named bag takes a qualifying cut")
 	await tree.process_frame
@@ -321,6 +337,10 @@ func _named_play_sale(tree: SceneTree) -> void:
 	)
 	expect(
 		not name_field.editable and scene._result.text.contains("이름"), "scene confirms registration"
+	)
+	expect(
+		scene._order.text.contains("처음 듣는 이름인데"),
+		"first named delivery shows a warm customer reaction"
 	)
 	await _returning_customer(scene, tree)
 	scene._reset()
@@ -375,7 +395,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	var counter_position := scene._customer.position
 	expect(not dialogue.visible, "registration does not announce a reorder")
 	var retained := place._add_piece(
-		SheetModel.create(18, 37, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO
+		SheetModel.create(18, 37, 0.005, 0.0009, 1.0, 1.0), Vector3.ZERO
 	)
 	var rolling := scene._roller.sheet
 	await tree.process_frame
@@ -385,6 +405,13 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	)
 	expect(not scene._product_name.visible, "the intervening bag is anonymous")
 	expect(not dialogue.visible, "the anonymous customer does not ask for it")
+	expect(
+		scene._counter.customer_kind == Play.Counter.CustomerKind.ANONYMOUS,
+		"intervening buyer is visually distinguished as a new customer"
+	)
+	expect(
+		scene._counter.portrait_index == 1, "intervening buyer uses a different customer portrait"
+	)
 	expect(not scene._counter.sealed, "the next customer starts without a sticker")
 	expect(
 		place.pieces.has(retained) and scene._roller.sheet == rolling, "next customer keeps dough"
@@ -394,7 +421,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	place.selected = place.pieces[0]
 	expect(scene._pack_selected(), "anonymous bag admits the offcut")
 	var filler := place._add_piece(
-		SheetModel.create(20, 40, 0.005, 0.004, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
+		SheetModel.create(20, 40, 0.005, 0.001, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
 	)
 	place.selected = filler
 	expect(scene._pack_selected() and scene._deliver(), "deliver the intervening anonymous bag")
@@ -411,29 +438,42 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 		(
 			scene._order.text.contains("10.00")
 			and scene._order.text.contains("20.00")
-			and scene._order.text.contains("4.00")
-			and scene._order.text.contains("100.0%")
+			and scene._order.text.contains("1.00")
+			and scene._order.text.contains("반듯한 모양")
+			and not scene._order.text.contains("윤곽 채움")
 		),
-		"counter shows the four original measurements"
+		"counter shows readable original measurements without raw coverage percent"
+	)
+	expect(
+		scene._counter.customer_kind == Play.Counter.CustomerKind.RETURNING,
+		"returning buyer is visually distinguished as a regular"
+	)
+	expect(
+		scene._counter.portrait_index == 2,
+		"returning buyer brings back the original named-bag customer portrait"
 	)
 	expect(
 		place.pieces.has(retained) and scene._roller.sheet == rolling, "return keeps the same dough"
 	)
 	var mismatch := place._add_piece(
-		SheetModel.create(15, 37, 0.005, 0.004, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
+		SheetModel.create(15, 37, 0.005, 0.001, 1.0, 1.0), Vector3(0.15, 0.0, 0.0)
 	)
 	place.selected = mismatch
 	expect(not scene._pack_selected() and bag.packed_grams == 0.0, "first reorder cut must match")
+	expect(
+		scene._result.text.contains("폭이 좁아요"),
+		"reorder refusal names the mismatched dimension and direction"
+	)
 	place.selected = retained
 	expect(scene._pack_selected(), "matching cuts made before the reorder can be packed")
-	expect(not scene._deliver(), "a matching cut below 80 g cannot fulfill the reorder")
+	expect(not scene._deliver(), "a matching cut below 20 g cannot fulfill the reorder")
 	place.selected = mismatch
 	expect(
 		not scene._pack_selected() and place.pieces.has(mismatch),
 		"later cuts still compare with the original, and refusals stay on the bench"
 	)
 	place.selected = place._add_piece(
-		SheetModel.create(18, 37, 0.005, 0.004, 1.0, 1.0), Vector3.ZERO
+		SheetModel.create(18, 37, 0.005, 0.0009, 1.0, 1.0), Vector3.ZERO
 	)
 	expect(scene._pack_selected(), "a second matching cut can fill the bag")
 	await tree.process_frame
@@ -511,12 +551,12 @@ func _rolled_sheet_sale(tree: SceneTree) -> void:
 
 
 func _review_cases(tree: SceneTree) -> void:
-	var padded := SheetModel.create(12, 50, 0.005, 0.0006, 1.0, 1.0)
+	var padded := SheetModel.create(12, 44, 0.005, 0.0006, 1.0, 1.0)
 	for row in padded.length_cells:
 		padded.clear_cell(padded.index(row, 0))
 	expect(SaleModel.assess(padded).accepted, "empty outer column leaves a 55 mm rectangle")
 	var boundary := SheetModel.create(15, 61, 0.005, 0.0006, 1.0, 1.0)
-	boundary.cell_length = 0.239 / 61.0
+	boundary.cell_length = 0.189 / 61.0
 	expect(SaleModel.assess(boundary).accepted, "dimension boundary ignores arithmetic roundoff")
 	var scene := Play.new()
 	tree.root.add_child(scene)
@@ -554,3 +594,90 @@ func _review_cases(tree: SceneTree) -> void:
 	scene.queue_free()
 	await tree.process_frame
 	tree.root.size = Vector2i(1280, 720)
+
+
+func _feedback_and_shortcuts(tree: SceneTree) -> void:
+	var scene := Play.new()
+	tree.root.add_child(scene)
+	scene.set_physics_process(false)
+	await tree.process_frame
+
+	var initial_dial := scene._roller.dial
+	var wheel_up := InputEventMouseButton.new()
+	wheel_up.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel_up.pressed = true
+	scene._unhandled_input(wheel_up)
+	expect(scene._roller.dial == initial_dial + 1, "mouse wheel up narrows the dial")
+	var wheel_down := InputEventMouseButton.new()
+	wheel_down.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel_down.pressed = true
+	scene._unhandled_input(wheel_down)
+	expect(scene._roller.dial == initial_dial, "mouse wheel down widens the dial")
+
+	var place: CuttingPlace = scene._cutting
+	var piece := place._add_piece(_sheet(), Vector3.ZERO)
+	place.selected = piece
+	scene._refresh_sale()
+	var space := InputEventKey.new()
+	space.pressed = true
+	space.keycode = KEY_SPACE
+	scene._unhandled_input(space)
+	expect(scene._sale.bag != null and not place.pieces.has(piece), "space key packs selected cut")
+	expect(scene._pack_flights.size() == 1, "packed cut starts short flight animation")
+	for _i in Play.PACK_FLIGHT_FRAMES:
+		scene._frame()
+	expect(scene._pack_flights.is_empty(), "flight animation clears packed piece when finished")
+
+	var tagliatelle := SheetModel.create(2, 40, 0.005, 0.0008, 1.0, 1.0)
+	var pappardelle := SheetModel.create(5, 40, 0.005, 0.0008, 1.0, 1.0)
+	var thick_ribbon := SheetModel.create(5, 40, 0.005, 0.0015, 1.0, 1.0)
+	expect(SaleModel.recognize_pasta(tagliatelle) == "tagliatelle", "recognizes tagliatelle")
+	expect(SaleModel.recognize_pasta(pappardelle) == "pappardelle", "recognizes pappardelle")
+	expect(SaleModel.recognize_pasta(_sheet()) == "lasagna", "recognizes lasagna")
+	expect(SaleModel.recognize_pasta(thick_ribbon) == "", "thick ribbon is not recognized")
+
+	scene._reset()
+	scene._second_order = true
+	scene._sale.sales = 1
+	scene._refresh_sale()
+	var roller_moisture := scene._roller.sheet.mean_moisture()
+	var bench_piece := place._add_piece(
+		SheetModel.create(5, 40, 0.005, 0.0008, 1.0, 1.0), Vector3.ZERO
+	)
+	var bench_moisture := bench_piece.sheet.mean_moisture()
+	scene._physics_process(10.0)
+	expect(
+		scene._roller.sheet.mean_moisture() < roller_moisture,
+		"free making dries dough at the roller"
+	)
+	expect(
+		bench_piece.sheet.mean_moisture() < bench_moisture, "free making dries pieces on the bench"
+	)
+
+	place.clear()
+	var scrap := place._add_piece(
+		SheetModel.create(1, 8, 0.005, 0.0008, 1.0, 1.0), Vector3(-0.08, 0.0, 0.0)
+	)
+	var first_ribbon: SheetMesh = null
+	for idx in 3:
+		var ribbon := place._add_piece(
+			SheetModel.create(5, 80, 0.005, 0.0008, 1.0, 1.0), Vector3(0.02 * idx, 0.0, 0.0)
+		)
+		if first_ribbon == null:
+			first_ribbon = ribbon
+	place.selected = first_ribbon
+	scene._refresh_sale()
+	expect(
+		scene._pack_all_button.visible and not scene._pack_all_button.disabled,
+		"batch pack button activates for matching ribbons"
+	)
+	expect(scene._pack_all_button.text.contains("(3)"), "batch pack button shows matching count")
+	expect(scene._pack_matching() == 3, "batch pack packs all three matching ribbons at once")
+	expect(place.pieces.has(scrap), "batch pack leaves unlike offcuts on the bench")
+	expect(scene._deliver(), "pappardelle anonymous bag delivers")
+	expect(
+		scene._order.text.contains("파파르델레"), "anonymous customer recognizes pappardelle in dialogue"
+	)
+
+	scene.queue_free()
+	await tree.process_frame
