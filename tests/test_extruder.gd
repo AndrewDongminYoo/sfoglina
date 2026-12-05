@@ -251,6 +251,26 @@ func _play_extruder_flow(tree: SceneTree) -> void:
 	)
 	expect(not scene._pack_button.disabled, "newly extruded bundle can be packed immediately")
 
+	# Removing an earlier bundle frees its slot instead of overlapping the last bundle.
+	var rig: ExtruderRig = scene._extruder_rig
+	rig.clear_bundles()
+	var sample := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.SPAGHETTI, 0.24, 5.0)
+	var b0 := rig.add_bench_bundle(sample, scene)
+	var b1 := rig.add_bench_bundle(sample, scene)
+	for _f in 15:
+		rig.advance_drops()
+	var p0 := b0.position
+	var p1 := b1.position
+	expect(rig.take_bundle(b0), "first bundle can be removed")
+	b0.queue_free()
+	var b2 := rig.add_bench_bundle(sample, scene)
+	for _f in 15:
+		rig.advance_drops()
+	expect(
+		b2.position.is_equal_approx(p0) and not b2.position.is_equal_approx(p1),
+		"new bundle reuses the freed slot instead of overlapping an occupied slot"
+	)
+
 	# Check movable bench rulers toggled on and off (horizontal 30 cm and vertical 60 cm).
 	var rulers: BenchRulers = scene._bench_rulers
 	expect(not rulers.visible, "bench rulers start stowed away")

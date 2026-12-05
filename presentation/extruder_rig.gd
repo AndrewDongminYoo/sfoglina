@@ -163,9 +163,10 @@ func add_bench_bundle(bundle: ExtruderModel.ExtrudedBundle, parent: Node3D) -> N
 	var node := Node3D.new()
 	node.name = "ExtrudedBundle"
 	node.set_meta("bundle", bundle)
-	var index := bundles.size()
-	var z := BUNDLE_LANE_Z_START + float(index % 6) * BUNDLE_LANE_STEP
-	var x := BUNDLE_LANE_X + float(index / 6) * 0.04
+	var slot := _next_free_slot()
+	node.set_meta("slot", slot)
+	var z := BUNDLE_LANE_Z_START + float(slot % 6) * BUNDLE_LANE_STEP
+	var x := BUNDLE_LANE_X + float(slot / 6) * 0.04
 	var target_pos := Vector3(x, 0.004, z)
 	node.position = target_pos
 	_populate_bundle_visual(node, bundle)
@@ -185,6 +186,17 @@ func add_bench_bundle(bundle: ExtruderModel.ExtrudedBundle, parent: Node3D) -> N
 		)
 	)
 	return node
+
+
+func _next_free_slot() -> int:
+	var occupied := {}
+	for existing in bundles:
+		if is_instance_valid(existing) and existing.has_meta("slot"):
+			occupied[existing.get_meta("slot")] = true
+	var slot := 0
+	while occupied.has(slot):
+		slot += 1
+	return slot
 
 
 func advance_drops() -> void:
