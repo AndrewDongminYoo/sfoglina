@@ -12,6 +12,8 @@ const TAGLIATELLE_SHORT_MIN := 0.0045
 const TAGLIATELLE_SHORT_MAX := 0.0125
 const PAPPARDELLE_SHORT_MIN := 0.0145
 const PAPPARDELLE_SHORT_MAX := 0.0355
+const EXTRUDED_LONG_MIN := 0.179
+const EXTRUDED_LONG_MAX := 0.321
 
 var bag: SheetModel = null
 var sales := 0
@@ -66,6 +68,19 @@ static func recognize_pasta(sheet: SheetModel) -> String:
 			and short_side <= PAPPARDELLE_SHORT_MAX + 1e-9
 		):
 			return "pappardelle"
+	return ""
+
+
+## Recognize a familiar extruded long-pasta form from its die, length, and quality.
+static func recognize_bundle(bundle: ExtruderModel.ExtrudedBundle) -> String:
+	if bundle == null or bundle.tangled or bundle.broken:
+		return ""
+	if (
+		is_finite(bundle.length)
+		and bundle.length >= EXTRUDED_LONG_MIN - 1e-9
+		and bundle.length <= EXTRUDED_LONG_MAX + 1e-9
+	):
+		return ExtruderModel.die_key(bundle.die)
 	return ""
 
 
@@ -179,15 +194,33 @@ class PieceProfile:
 		width = minf(across, along)
 
 
+class BundleProfile:
+	extends RefCounted
+
+	var die: int
+	var length: float
+
+	func _init(bundle: ExtruderModel.ExtrudedBundle) -> void:
+		die = bundle.die
+		length = bundle.length
+
+
 class NamedProduct:
 	extends RefCounted
 
 	var name: String
 	var reference: PieceProfile
+	var bundle_reference: BundleProfile
 
-	func _init(product_name: String, profile: PieceProfile) -> void:
+	func _init(
+		product_name: String, profile: PieceProfile = null, bundle: BundleProfile = null
+	) -> void:
 		name = product_name
 		reference = profile
+		bundle_reference = bundle
+
+	func is_extruded() -> bool:
+		return bundle_reference != null
 
 
 class FreeSale:
@@ -195,12 +228,15 @@ class FreeSale:
 
 	enum BagKind { FIRST, ANONYMOUS, REORDER }
 
-	const BAG_PRICE := 5
-	const DOUGH_COST := 1
+	const BAG_PRICE := 500
+	const PRICE_PER_GRAM := 25.0
+	const DOUGH_COST := 100
+	const EXTRUDER_PRICE := 1500
 	## At 1.00 g/cm³, a cubic meter of dough weighs one million grams.
 	const GRAMS_PER_CUBIC_METER := 1_000_000.0
 	const MINIMUM_GRAMS := 20.0
 	const MINIMUM_NAMED_AREA := 0.0005  # 5 cm² in square meters.
+	const MINIMUM_NAMED_BUNDLE_LENGTH := 0.10
 	const COVERAGE_TOLERANCE := 0.10
 	const DIMENSION_TOLERANCE := 0.20
 
@@ -209,14 +245,20 @@ class FreeSale:
 	)
 
 	var expenses := 0
+	var extruder_cost := 0
+	var extruder_owned := false
 	var delivered := false
+	var last_delivered_named := false
+	var last_sale_price := 0
 	var packed_grams := 0.0
 	var product: NamedProduct
 	var recognized_shape := ""
 	var revenue := 0
 	var _bag_can_be_named := true
 	var _bag_kind := BagKind.FIRST
+	var _bundle_reference: BundleProfile
 	var _packed_count := 0
+	var _pending_reorder := false
 	var _reference: PieceProfile
 
 	static func grams(sheet: SheetModel) -> float:
@@ -231,28 +273,67 @@ class FreeSale:
 		expenses += DOUGH_COST
 		return true
 
+	func buy_extruder_dough() -> bool:
+		if not extruder_owned:
+			return false
+		expenses += DOUGH_COST
+		return true
+
+	func current_bag_price() -> int:
+		return roundi(packed_grams * PRICE_PER_GRAM)
+
+	func balance() -> int:
+		return revenue - expenses - extruder_cost
+
+	func can_buy_extruder() -> bool:
+		return not extruder_owned and revenue >= EXTRUDER_PRICE
+
+	func buy_extruder() -> bool:
+		if not can_buy_extruder():
+			return false
+		extruder_owned = true
+		extruder_cost = EXTRUDER_PRICE
+		return true
+
 	func pack_reason(sheet: SheetModel, product_name: String = "") -> String:
 		var reason := _sale_piece_reason(sheet)
 		if reason != "" or not _requires_named_piece(product_name):
 			return reason
 		if not _bag_can_be_named:
 			return "mixed_bag"
+		if _bundle_reference != null:
+			return "different_kind"
 		return _named_piece_reason(PieceProfile.new(sheet))
+
+	func pack_bundle_reason(
+		bundle: ExtruderModel.ExtrudedBundle, product_name: String = ""
+	) -> String:
+		var reason := _sale_bundle_reason(bundle)
+		if reason != "" or not _requires_named_piece(product_name):
+			return reason
+		if not _bag_can_be_named:
+			return "mixed_bag"
+		if _reference != null:
+			return "different_kind"
+		return _named_bundle_reason(BundleProfile.new(bundle))
 
 	func pack(sheet: SheetModel, product_name: String = "") -> bool:
 		if _sale_piece_reason(sheet) != "":
 			return false
 		var named := _requires_named_piece(product_name)
-		if named and not _bag_can_be_named:
+		if named and (not _bag_can_be_named or _bundle_reference != null):
 			return false
 		if _bag_kind != BagKind.ANONYMOUS and _bag_can_be_named:
-			var profile := PieceProfile.new(sheet)
-			var reason := _named_piece_reason(profile)
-			if named and reason != "":
-				return false
-			_bag_can_be_named = reason == ""
-			if _bag_can_be_named and _reference == null:
-				_reference = profile
+			if _bundle_reference != null:
+				_bag_can_be_named = false
+			else:
+				var profile := PieceProfile.new(sheet)
+				var reason := _named_piece_reason(profile)
+				if named and reason != "":
+					return false
+				_bag_can_be_named = reason == ""
+				if _bag_can_be_named and _reference == null:
+					_reference = profile
 		var shape := SaleModel.recognize_pasta(sheet)
 		if _packed_count == 0:
 			recognized_shape = shape
@@ -260,6 +341,32 @@ class FreeSale:
 			recognized_shape = ""
 		_packed_count += 1
 		packed_grams += grams(sheet)
+		return true
+
+	func pack_bundle(bundle: ExtruderModel.ExtrudedBundle, product_name: String = "") -> bool:
+		if _sale_bundle_reason(bundle) != "":
+			return false
+		var named := _requires_named_piece(product_name)
+		if named and (not _bag_can_be_named or _reference != null):
+			return false
+		if _bag_kind != BagKind.ANONYMOUS and _bag_can_be_named:
+			if _reference != null:
+				_bag_can_be_named = false
+			else:
+				var profile := BundleProfile.new(bundle)
+				var reason := _named_bundle_reason(profile)
+				if named and reason != "":
+					return false
+				_bag_can_be_named = reason == ""
+				if _bag_can_be_named and _bundle_reference == null:
+					_bundle_reference = profile
+		var shape := SaleModel.recognize_bundle(bundle)
+		if _packed_count == 0:
+			recognized_shape = shape
+		elif recognized_shape != shape:
+			recognized_shape = ""
+		_packed_count += 1
+		packed_grams += bundle.grams
 		return true
 
 	func can_name_bag() -> bool:
@@ -272,18 +379,29 @@ class FreeSale:
 		return _bag_kind == BagKind.REORDER
 
 	func has_next_customer() -> bool:
-		return delivered and product != null and not is_reorder()
+		if extruder_owned:
+			return delivered
+		return delivered and not is_reorder()
 
 	func next_customer() -> bool:
 		if not has_next_customer():
 			return false
-		_bag_kind = BagKind.ANONYMOUS if is_first_bag() else BagKind.REORDER
+		if is_first_bag() and _pending_reorder:
+			_bag_kind = BagKind.ANONYMOUS
+		elif _bag_kind == BagKind.ANONYMOUS and _pending_reorder:
+			_bag_kind = BagKind.REORDER
+			_pending_reorder = false
+		else:
+			_bag_kind = BagKind.FIRST
 		delivered = false
+		last_delivered_named = false
+		last_sale_price = 0
 		packed_grams = 0.0
 		recognized_shape = ""
 		_packed_count = 0
 		_bag_can_be_named = true
-		_reference = product.reference if is_reorder() else null
+		_reference = product.reference if is_reorder() and product != null else null
+		_bundle_reference = product.bundle_reference if is_reorder() and product != null else null
 		return true
 
 	func can_deliver(product_name: String = "") -> bool:
@@ -298,10 +416,13 @@ class FreeSale:
 		if not can_deliver(product_name):
 			return false
 		var name := normalized_name(product_name) if is_first_bag() else ""
-		if not name.is_empty():
-			product = NamedProduct.new(name, _reference)
+		last_delivered_named = not name.is_empty()
+		if last_delivered_named:
+			product = NamedProduct.new(name, _reference, _bundle_reference)
+			_pending_reorder = true
 		delivered = true
-		revenue += BAG_PRICE
+		last_sale_price = maxi(BAG_PRICE, current_bag_price())
+		revenue += last_sale_price
 		return true
 
 	func _requires_named_piece(product_name: String) -> bool:
@@ -315,6 +436,17 @@ class FreeSale:
 			return reason
 		var weight := grams(sheet)
 		return "" if is_finite(weight) and weight > 0.0 else "empty"
+
+	func _sale_bundle_reason(bundle: ExtruderModel.ExtrudedBundle) -> String:
+		if delivered:
+			return "closed"
+		if bundle == null or not is_finite(bundle.grams) or bundle.grams <= 0.0:
+			return "empty"
+		if bundle.tangled:
+			return "tangled"
+		if bundle.broken:
+			return "broken"
+		return ""
 
 	func _named_piece_reason(profile: PieceProfile) -> String:
 		if profile.area < MINIMUM_NAMED_AREA - 1e-12:
@@ -333,6 +465,18 @@ class FreeSale:
 			return "different_outline"
 		return ""
 
+	func _named_bundle_reason(profile: BundleProfile) -> String:
+		if profile.length < MINIMUM_NAMED_BUNDLE_LENGTH - 1e-9:
+			return "too_short_bundle"
+		if _bundle_reference == null:
+			return ""
+		if profile.die != _bundle_reference.die:
+			return "different_die"
+		var diff := _dimension_mismatch(profile.length, _bundle_reference.length)
+		if diff != 0:
+			return "too_short" if diff < 0 else "too_long"
+		return ""
+
 	static func matches_profile(sheet: SheetModel, reference: PieceProfile) -> bool:
 		if SaleModel._quality_reason(sheet) != "" or reference == null:
 			return false
@@ -344,6 +488,18 @@ class FreeSale:
 			and _dimension_mismatch(profile.length, reference.length) == 0
 			and _dimension_mismatch(profile.mean_thickness, reference.mean_thickness) == 0
 			and absf(profile.coverage - reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
+		)
+
+	static func matches_bundle_profile(
+		bundle: ExtruderModel.ExtrudedBundle, reference: BundleProfile
+	) -> bool:
+		if bundle == null or bundle.tangled or bundle.broken or reference == null:
+			return false
+		if bundle.length < MINIMUM_NAMED_BUNDLE_LENGTH - 1e-9:
+			return false
+		return (
+			bundle.die == reference.die
+			and _dimension_mismatch(bundle.length, reference.length) == 0
 		)
 
 	static func _dimension_mismatch(value: float, expected: float) -> int:
