@@ -1,49 +1,28 @@
 extends "res://scenes/workbench.gd"
 
+const BatchPack := preload("res://presentation/batch_pack.gd")
 const Counter := preload("res://presentation/sale_counter.gd")
+const ExtruderPanel := preload("res://presentation/extruder_panel.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
+const PackFlight := preload("res://presentation/pack_flight.gd")
+const SaleCopy := preload("res://presentation/sale_copy.gd")
 const PLAY_CUTTING_VIEW: Array[Vector3] = [Vector3(0.26, 0.82, 0.79), Vector3(-0.06, 0.0, 0.30)]
-const PACK_FLIGHT_FRAMES := 14
-const PACK_FLIGHT_TARGET := Vector3(0.32, 0.16, 0.55)
-const REASONS := {
-	"broken": "부서진 부분이 있어요. 온전한 면을 골라 주세요.",
-	"different_outline": "먼저 담은 면과 모양이 달라요.",
-	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
-	"empty": "포장할 면을 골라 주세요.",
-	"layers": "반죽의 층이 붙지 않았어요.",
-	"mixed_bag": "상품 기준에 맞지 않는 조각이 있어요. 이름을 비워 자유 판매를 계속해 주세요.",
-	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
-	"piece_area": "5 cm² 이상인 조각을 담아 주세요.",
-	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
-	"size": "19~24 × 5.5~8 cm 정도의 면이 필요해요.",
-	"thickness": "두께가 1 mm보다 얇아야 해요.",
-	"too_long": "먼저 담은 면보다 길이가 길어요.",
-	"too_narrow": "먼저 담은 면보다 폭이 좁아요.",
-	"too_short": "먼저 담은 면보다 길이가 짧아요.",
-	"too_thick": "먼저 담은 면보다 두꺼워요.",
-	"too_thin": "먼저 담은 면보다 얇아요.",
-	"too_wide": "먼저 담은 면보다 폭이 넓어요.",
-}
-const REORDER_REASONS := {
-	"different_outline": "지난번 면과 모양이 달라요.",
-	"different_shape": "지난번에 판 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
-	"too_long": "지난번 면보다 길이가 길어요.",
-	"too_narrow": "지난번 면보다 폭이 좁아요.",
-	"too_short": "지난번 면보다 길이가 짧아요.",
-	"too_thick": "지난번 면보다 두꺼워요.",
-	"too_thin": "지난번 면보다 얇아요.",
-	"too_wide": "지난번 면보다 폭이 넓어요.",
-}
-
-const SHAPE_REACTIONS := {
-	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
-	"pappardelle": "이건 파파르델레군요? 딱 좋네요!",
-	"tagliatelle": "이건 탈리아텔레군요? 딱 좋네요!",
-}
+const EXTRUDER_VIEW: Array[Vector3] = [Vector3(0.24, 0.22, 0.96), Vector3(-0.12, 0.04, 0.72)]
+const EXTRUDER_POS := Vector3(-0.14, 0.0, 0.54)
+const PACK_FLIGHT_FRAMES := PackFlight.FRAMES
 
 var _sale := SaleModel.new()
 var _free_sale := SaleModel.FreeSale.new()
+var _extruder := ExtruderModel.new()
+var _extruder_rig := ExtruderRig.new()
+var _bench_rulers := BenchRulers.new()
 var _dough_button := Button.new()
+var _ruler_button := Button.new()
+var _buy_extruder_button := Button.new()
+var _view_bar := HBoxContainer.new()
+var _roller_view_button := Button.new()
+var _bench_nav_button := Button.new()
+var _extruder_view_button := Button.new()
 var _view_button := Button.new()
 var _pack_button := Button.new()
 var _pack_all_button := Button.new()
@@ -51,6 +30,10 @@ var _deliver_button := Button.new()
 var _next_order_button := Button.new()
 var _retry_order_button := Button.new()
 var _fold_button := Button.new()
+var _roller_controls: Array[Control] = []
+var _extruder_controls := ExtruderPanel.new()
+var _extruder_motor_button: Button
+var _extruder_cut_button: Button
 var _result := Label.new()
 var _order := Label.new()
 var _product_name := LineEdit.new()
@@ -64,8 +47,10 @@ var _guide := Label.new()
 var _guide_button := Button.new()
 var _second_order := false
 var _free_cutting_view := false
+var _extruder_view := false
+var _free_roller_view := false
 var _free_dry_elapsed := 0.0
-var _pack_flights: Array[Dictionary] = []
+var _pack_flights := PackFlight.new()
 
 
 func _build_world() -> void:
@@ -74,29 +59,14 @@ func _build_world() -> void:
 	_measure.set_length(0.30)
 	_measure.hide()
 	add_child(_measure)
-	_outline.name = "SelectionOutline"
-	var border := ImmediateMesh.new()
-	border.surface_begin(Mesh.PRIMITIVE_LINES)
-	for half in [0.5, 0.485]:
-		var corners := [
-			Vector2(-half, -half),
-			Vector2(half, -half),
-			Vector2(half, half),
-			Vector2(-half, half),
-		]
-		for i in corners.size():
-			var a: Vector2 = corners[i]
-			var b: Vector2 = corners[(i + 1) % corners.size()]
-			border.surface_add_vertex(Vector3(a.x, 0.0, a.y))
-			border.surface_add_vertex(Vector3(b.x, 0.0, b.y))
-	border.surface_end()
-	_outline.mesh = border
-	var ink := StandardMaterial3D.new()
-	ink.albedo_color = Color(0.98, 0.72, 0.22)
-	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_outline.material_override = ink
-	_outline.hide()
+	PackFlight.configure_outline(_outline)
 	add_child(_outline)
+	_extruder_rig.position = EXTRUDER_POS
+	_extruder_rig.hide()
+	_extruder_rig.bundle_discarded.connect(_on_discard)
+	add_child(_extruder_rig)
+	add_child(_bench_rulers)
+	_cutting.piece_discarded.connect(_on_discard)
 
 
 func _build_panel() -> void:
@@ -110,6 +80,7 @@ func _build_panel() -> void:
 	title.text = "생면 공방"
 	title.add_theme_font_size_override("font_size", 24)
 	controls.add_child(title)
+	_build_view_bar(controls)
 	controls.add_child(_roller_label)
 	for entry in [
 		[_fold_button, "반으로 접기", _fold],
@@ -124,15 +95,42 @@ func _build_panel() -> void:
 	_connect_cutting_controls()
 	_lay_out_button.text = "펼치기"
 	controls.add_child(_lay_out_button)
-	_knife_button.text = "칼"
-	controls.add_child(_knife_button)
-	_dough_button.name = "FreeDough"
-	_dough_button.text = "새 반죽 꺼내기 · %d" % SaleModel.FreeSale.DOUGH_COST
-	_dough_button.pressed.connect(_buy_dough)
-	controls.add_child(_dough_button)
-	_view_button.name = "FreeBenchView"
-	_view_button.pressed.connect(_toggle_free_view)
-	controls.add_child(_view_button)
+	var tool_row := HBoxContainer.new()
+	controls.add_child(tool_row)
+	_knife_button.text = "파스타 커터"
+	_knife_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tool_row.add_child(_knife_button)
+	_ruler_button.name = "BenchRulersToggle"
+	_ruler_button.text = "재단자"
+	_ruler_button.toggle_mode = true
+	_ruler_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ruler_button.toggled.connect(func(on: bool) -> void: _bench_rulers.visible = on)
+	tool_row.add_child(_ruler_button)
+	_roller_controls = [
+		_roller_label,
+		_fold_button,
+		_letter_fold_button,
+		_turn_button,
+		_feed_again_button,
+		_lay_out_button,
+		tool_row,
+	]
+	for entry in [
+		[_dough_button, "FreeDough", "새 반죽 꺼내기 · %d" % SaleModel.FreeSale.DOUGH_COST, _buy_dough],
+		[
+			_buy_extruder_button,
+			"BuyExtruder",
+			"압출기 구매 · %d" % SaleModel.FreeSale.EXTRUDER_PRICE,
+			_buy_extruder,
+		],
+		[_view_button, "FreeBenchView", "", _toggle_free_view],
+	]:
+		var btn: Button = entry[0]
+		btn.name = entry[1]
+		btn.text = entry[2]
+		btn.pressed.connect(entry[3])
+		controls.add_child(btn)
+	_build_extruder_panel(controls)
 	_guide_button.name = "OrderGuideToggle"
 	_guide_button.toggle_mode = true
 	_guide_button.toggled.connect(_refresh_guide.unbind(1))
@@ -143,13 +141,15 @@ func _build_panel() -> void:
 	_guide.add_theme_font_size_override("font_size", 16)
 	controls.add_child(_guide)
 	controls.add_child(_selection)
-	_pack_button.text = "선택한 면 봉투에 담기"
-	_pack_button.pressed.connect(_pack_selected)
-	controls.add_child(_pack_button)
-	_pack_all_button.name = "PackMatching"
-	_pack_all_button.text = "비슷한 면 모두 담기"
-	_pack_all_button.pressed.connect(_pack_matching)
-	controls.add_child(_pack_all_button)
+	for entry in [
+		[_pack_button, "PackSelected", "선택한 면 봉투에 담기", _pack_selected],
+		[_pack_all_button, "PackMatching", "비슷한 면 모두 담기", _pack_matching],
+	]:
+		var btn: Button = entry[0]
+		btn.name = entry[1]
+		btn.text = entry[2]
+		btn.pressed.connect(entry[3])
+		controls.add_child(btn)
 	_result.custom_minimum_size.x = 280
 	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	controls.add_child(_result)
@@ -162,7 +162,7 @@ func _build_panel() -> void:
 	reset.text = "처음부터"
 	reset.pressed.connect(_reset)
 	controls.add_child(reset)
-	_customer.position = Vector2(790, 520)
+	_customer.position = Vector2(744, 520)
 	_customer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_customer.add_theme_constant_override("separation", 14)
 	layer.add_child(_customer)
@@ -172,14 +172,14 @@ func _build_panel() -> void:
 	order_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_customer.add_child(order_margin)
 	var order_panel := VBoxContainer.new()
-	order_panel.custom_minimum_size.x = 226
+	order_panel.custom_minimum_size.x = 274
 	order_panel.add_theme_constant_override("separation", 2)
 	order_margin.add_child(order_panel)
 	_reorder_dialogue.custom_minimum_size.y = 46
 	order_panel.add_child(_reorder_dialogue)
 	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_order.add_theme_constant_override("line_spacing", 0)
-	_order.add_theme_font_size_override("font_size", 15)
+	_order.add_theme_font_size_override("font_size", 14)
 	order_panel.add_child(_order)
 	_product_name.name = "ProductName"
 	_product_name.placeholder_text = "상품 이름 (선택)"
@@ -194,10 +194,52 @@ func _build_panel() -> void:
 	_customer.add_child(_counter)
 
 
+func _build_view_bar(parent: VBoxContainer) -> void:
+	_view_bar.name = "ViewBar"
+	_view_bar.hide()
+	parent.add_child(_view_bar)
+	for entry in [
+		[_roller_view_button, "RollerNav", "롤러", _set_view.bind(false, false)],
+		[_bench_nav_button, "BenchNav", "작업대", _set_view.bind(false, true)],
+		[_extruder_view_button, "ExtruderView", "압출기", _set_view.bind(true, false)],
+	]:
+		var btn: Button = entry[0]
+		btn.name = entry[1]
+		btn.text = entry[2]
+		btn.toggle_mode = true
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.pressed.connect(entry[3])
+		_view_bar.add_child(btn)
+
+
+func _on_discard(node: Node3D) -> void:
+	_pack_flights.start_discard(self, node)
+	_audio.play_discard()
+	_refresh_sale()
+
+
+func _build_extruder_panel(parent: VBoxContainer) -> void:
+	_extruder_motor_button = _extruder_controls.motor_button
+	_extruder_cut_button = _extruder_controls.cut_button
+	_extruder_controls.die_selected.connect(_extruder_set_die)
+	_extruder_controls.load_pressed.connect(_extruder_load)
+	_extruder_controls.motor_toggled.connect(_extruder_toggle_motor)
+	_extruder_controls.cut_pressed.connect(_extruder_cut)
+	parent.add_child(_extruder_controls)
+
+
 func _reset() -> void:
-	_clear_pack_flights()
+	_pack_flights.clear()
+	_extruder_rig.clear_bundles()
+	_extruder_rig.hide()
+	_bench_rulers.reset()
+	_bench_rulers.hide()
+	_ruler_button.set_pressed_no_signal(false)
+	_extruder.reset()
 	_second_order = false
 	_free_cutting_view = false
+	_free_roller_view = false
+	_extruder_view = false
 	_free_dry_elapsed = 0.0
 	_free_sale = SaleModel.FreeSale.new()
 	_product_name.clear()
@@ -221,27 +263,49 @@ func _advance_free_drying(seconds: float) -> void:
 		_sheet_mesh.sheet.dry(elapsed, false)
 		_sheet_mesh.refresh_state()
 	_cutting.dry(elapsed)
+	_extruder_rig.dry_bundles(elapsed)
 
 
 func _frame() -> void:
 	super._frame()
-	_advance_pack_flights()
+	if _extruder.motor_on:
+		var delta_len := _extruder.advance(GRID_STEP)
+		if delta_len > 0.0:
+			_audio.on_extruder_tick(delta_len)
+		_extruder_rig.sync(_extruder)
+		_extruder_controls.refresh(_extruder)
+	_extruder_rig.advance_drops()
+	_pack_flights.advance()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			if _bench_rulers.busy():
+				_bench_rulers.release()
+			if _extruder_rig.busy():
+				_extruder_rig.motion_bench(_bench_point(button.position))
+				_extruder_rig.release_bench(_cutting.bench)
+				_refresh_sale()
+	super._input(event)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _extruder_view:
+		_handle_extruder_input(event)
+		return
+	if event is InputEventMouseMotion:
+		var mpos := (event as InputEventMouseMotion).position
+		if _bench_rulers.busy():
+			_bench_rulers.motion(_bench_point(mpos), _cutting.bench)
+			return
+		if _extruder_rig.busy():
+			_extruder_rig.motion_bench(_bench_point(mpos))
+			return
 	if event is InputEventMouseButton:
-		var button := event as InputEventMouseButton
-		if (
-			button.button_index == MOUSE_BUTTON_LEFT
-			and button.pressed
-			and button.double_click
-			and not _knife_button.button_pressed
-			and _can_use_cutting_place()
-		):
-			if _cutting.press(_bench_point(button.position), false):
-				_cutting.release()
-				_pack_selected()
-				return
+		if _handle_bench_mouse_button(event as InputEventMouseButton):
+			return
 	elif event is InputEventKey:
 		var key := event as InputEventKey
 		if (
@@ -258,29 +322,179 @@ func _unhandled_input(event: InputEvent) -> void:
 	super._unhandled_input(event)
 
 
+func _handle_extruder_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var key := event as InputEventKey
+		if (
+			key.pressed
+			and not key.echo
+			and not _product_name.has_focus()
+			and key.keycode == KEY_SPACE
+		):
+			_extruder_cut()
+	elif event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and button.pressed and _extruder.can_cut():
+			var nozzle := _camera.unproject_position(_extruder_rig.nozzle_world_position())
+			if nozzle.distance_to(button.position) <= 90.0:
+				_extruder_cut()
+
+
+func _handle_bench_mouse_button(button: InputEventMouseButton) -> bool:
+	if (
+		button.button_index != MOUSE_BUTTON_LEFT
+		or not button.pressed
+		or _knife_button.button_pressed
+		or not _can_use_cutting_place()
+	):
+		return false
+	if (
+		not _wants_cutting_view()
+		and (_on_crank(button.position) or _near(_rig.dial_position(), button.position))
+	):
+		return false
+	var point := _bench_point(button.position)
+	var handled := false
+	if _cutting.press(point, false):
+		_extruder_rig.selected_bundle = null
+		if button.double_click:
+			_cutting.release()
+			_pack_selected()
+		else:
+			_place_sheet()
+		handled = true
+	elif _extruder_rig.press_bench(point):
+		_cutting.selected = null
+		if button.double_click:
+			_extruder_rig.release_bench(_cutting.bench)
+			_pack_selected()
+		else:
+			_refresh_sale()
+		handled = true
+	elif not button.double_click and _bench_rulers.press(point):
+		handled = true
+	return handled
+
+
+func _roller_input_enabled() -> bool:
+	return not _extruder_view
+
+
 func _is_free_sale() -> bool:
 	return _second_order and _sale.sales != 0
 
 
 func _can_use_cutting_place() -> bool:
-	return _is_free_sale() or super._can_use_cutting_place()
+	return not _extruder_view and (_is_free_sale() or super._can_use_cutting_place())
 
 
 func _wants_cutting_view() -> bool:
-	return _free_cutting_view or super._wants_cutting_view()
+	return (
+		not _extruder_view
+		and (_free_cutting_view or (super._wants_cutting_view() and not _free_roller_view))
+	)
 
 
 func _can_switch_view() -> bool:
-	return not (_cutting.busy() or _cutting.moving() or _feed_frames_left > 0)
+	return not (
+		_cutting.busy() or _cutting.moving() or _extruder_rig.busy() or _feed_frames_left > 0
+	)
 
 
 func _toggle_free_view() -> void:
-	if not _view_button.visible or not _can_switch_view():
+	if _view_button.visible and _can_switch_view():
+		_set_view(false, true if _extruder_view else not _free_cutting_view)
+
+
+func _set_view(extruder: bool, cutting: bool) -> void:
+	if not _can_switch_view() or (extruder and not _free_sale.extruder_owned):
 		return
-	_free_cutting_view = not _free_cutting_view
-	if not _free_cutting_view:
+	_set_extruder_view(extruder)
+	_free_cutting_view = cutting
+	_free_roller_view = not extruder and not cutting
+	if not cutting:
 		_put_down_knife()
 	_place_sheet()
+
+
+func _toggle_extruder_view() -> void:
+	_set_view(not _extruder_view, false)
+
+
+func _set_extruder_view(active: bool) -> void:
+	if _extruder_view == active:
+		return
+	_extruder_view = active
+	if _extruder_view:
+		_free_cutting_view = false
+		_put_down_knife()
+	else:
+		_extruder.set_motor(false)
+		_extruder_motor_button.set_pressed_no_signal(false)
+
+
+func _buy_extruder() -> bool:
+	if not _is_free_sale() or not _free_sale.buy_extruder():
+		return false
+	_extruder_rig.show()
+	_extruder_rig.sync(_extruder)
+	_audio.play_deliver()
+	_result.text = "압출기를 들여놓았어요. 압출기 보기를 눌러 면을 뽑아 보세요."
+	_refresh_sale()
+	return true
+
+
+func _extruder_set_die(new_die: int) -> void:
+	if not _extruder.set_die(new_die):
+		_extruder_controls.refresh(_extruder)
+		return
+	_audio.play_dial()
+	_extruder_rig.sync(_extruder)
+	_extruder_controls.refresh(_extruder)
+
+
+func _extruder_load() -> bool:
+	if not _free_sale.extruder_owned or not _extruder.can_load():
+		return false
+	if not _free_sale.buy_extruder_dough() or not _extruder.load_dough():
+		return false
+	_audio.play_pack()
+	_extruder_rig.sync(_extruder)
+	_result.text = "압출기에 새 반죽을 넣었어요."
+	_refresh_sale()
+	return true
+
+
+func _extruder_toggle_motor(pressed: bool) -> void:
+	_extruder.set_motor(pressed)
+	_extruder_motor_button.set_pressed_no_signal(_extruder.motor_on)
+	_extruder_controls.refresh(_extruder)
+
+
+func _extruder_cut() -> bool:
+	if not _extruder.can_cut():
+		return false
+	var bundle := _extruder.cut()
+	_audio.play_snip()
+	_extruder_rig.sync(_extruder)
+	if bundle == null:
+		_result.text = "끝부분 자투리를 정리했어요."
+	else:
+		var node := _extruder_rig.add_bench_bundle(bundle, self)
+		_cutting.selected = null
+		_extruder_rig.selected_bundle = node
+		if _free_sale.delivered and _free_sale.has_next_customer():
+			_advance_free_customer()
+		_result.text = (
+			"바닥에 닿아 엉킨 다발을 끊었어요."
+			if bundle.tangled
+			else (
+				"%s 다발(%.1f cm)을 작업대에 놓았어요."
+				% [ExtruderModel.die_label(bundle.die), bundle.length * 100.0]
+			)
+		)
+	_refresh_sale()
+	return true
 
 
 func _put_down_knife() -> void:
@@ -309,17 +523,23 @@ func _buy_dough() -> void:
 	_load_fresh_dough()
 
 
+func _advance_free_customer() -> bool:
+	if not _free_sale.next_customer():
+		return false
+	_product_name.clear()
+	_reorder_dialogue.clear()
+	if _free_sale.is_reorder() and _free_sale.product != null:
+		_reorder_dialogue.text = "지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % _free_sale.product.name
+	return true
+
+
 func _start_next_order() -> void:
 	if _cutting.busy() or _cutting.moving():
 		return
 	if _is_free_sale():
-		if not _free_sale.next_customer():
-			return
-		_product_name.clear()
-		_result.text = ""
-		if _free_sale.is_reorder():
-			_reorder_dialogue.text = ("지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % _free_sale.product.name)
-		_refresh_sale()
+		if _advance_free_customer():
+			_result.text = ""
+			_refresh_sale()
 		return
 	if _second_order or _sale.sales == 0:
 		return
@@ -339,7 +559,7 @@ func _clear_order_sale(guide_open: bool) -> void:
 
 
 func _prepare_order(guide_open := false) -> void:
-	_clear_pack_flights()
+	_pack_flights.clear()
 	_free_dry_elapsed = 0.0
 	_clear_order_sale(guide_open)
 	_release()
@@ -376,6 +596,10 @@ func _feed_again() -> void:
 
 func _place_sheet() -> void:
 	super._place_sheet()
+	if _extruder_view:
+		_aim(EXTRUDER_VIEW)
+	else:
+		_aim(_cutting_camera_view if _wants_cutting_view() else MACHINE_VIEW)
 	_fold_button.disabled = (
 		_roller.in_pass() or _holding or _feed_frames_left > 0 or _is_laid_out()
 	)
@@ -383,6 +607,7 @@ func _place_sheet() -> void:
 
 
 func _lay_out() -> bool:
+	_free_roller_view = false
 	if super._lay_out():
 		if _is_free_sale():
 			_free_cutting_view = false
@@ -391,25 +616,33 @@ func _lay_out() -> bool:
 	if _is_free_sale() and _can_lay_out():
 		_free_cutting_view = true
 		_put_down_knife()
-		_result.text = "펼칠 자리가 부족해요. "
-		if not _free_sale.delivered:
-			_result.text += "남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
-		else:
-			_result.text += "남은 면을 작업대 밖으로 끌어 치워 주세요."
+		var tail := (
+			"남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
+			if not _free_sale.delivered
+			else "남은 면을 작업대 밖으로 끌어 치워 주세요."
+		)
+		_result.text = "펼칠 자리가 부족해요. " + tail
 		_place_sheet()
 	return false
 
 
 func _can_pack_selected() -> bool:
+	if (
+		_extruder_view
+		or _cutting.busy()
+		or _cutting.moving()
+		or _extruder_rig.busy()
+		or _knife_button.button_pressed
+	):
+		return false
+	var free := _is_free_sale()
+	if _free_sale.delivered if free else _sale.bag != null or _sale.sales != 0:
+		return false
 	var piece := _cutting.selected
-	var closed := _free_sale.delivered if _is_free_sale() else _sale.bag != null or _sale.sales != 0
+	var bundle := _extruder_rig.selected_bundle
 	return (
-		not closed
-		and not _cutting.busy()
-		and not _cutting.moving()
-		and is_instance_valid(piece)
-		and _cutting.pieces.has(piece)
-		and not _knife_button.button_pressed
+		(is_instance_valid(piece) and _cutting.pieces.has(piece))
+		or (free and is_instance_valid(bundle) and _extruder_rig.bundles.has(bundle))
 	)
 
 
@@ -417,6 +650,12 @@ func _pack_selected() -> bool:
 	if not _can_pack_selected():
 		return false
 	var piece := _cutting.selected
+	if is_instance_valid(piece) and _cutting.pieces.has(piece):
+		return _pack_sheet_piece(piece)
+	return _pack_bundle_node(_extruder_rig.selected_bundle)
+
+
+func _pack_sheet_piece(piece: SheetMesh) -> bool:
 	var free := _is_free_sale()
 	var reason: String
 	if free:
@@ -425,10 +664,7 @@ func _pack_selected() -> bool:
 		var assessment := SaleModel.assess(piece.sheet)
 		reason = assessment.quality if assessment.quality != "" else assessment.order
 	if reason != "":
-		if free and _free_sale.is_reorder() and REORDER_REASONS.has(reason):
-			_result.text = REORDER_REASONS[reason]
-		else:
-			_result.text = REASONS[reason]
+		_show_pack_refusal(reason, free)
 		return false
 	if not _cutting.take_piece(piece):
 		return false
@@ -440,60 +676,52 @@ func _pack_selected() -> bool:
 		_cutting.pieces.append(piece)
 		_cutting.selected = piece
 		return false
-	_start_pack_flight(piece)
+	_pack_flights.start(self, piece)
 	_audio.play_pack()
 	_result.text = "면 한 장을 봉투에 담았어요."
 	_refresh_sale()
 	return true
 
 
-func _batch_pack_candidates() -> Array[SheetMesh]:
-	var result: Array[SheetMesh] = []
+func _pack_bundle_node(node: Node3D) -> bool:
+	var data := _extruder_rig.bundle_data(node)
+	if data == null:
+		return false
+	var reason := _free_sale.pack_bundle_reason(data, _product_name.text)
+	if reason != "":
+		_show_pack_refusal(reason, true)
+		return false
+	if not _extruder_rig.take_bundle(node):
+		return false
+	if not _free_sale.pack_bundle(data, _product_name.text):
+		add_child(node)
+		_extruder_rig.bundles.append(node)
+		_extruder_rig.selected_bundle = node
+		return false
+	_pack_flights.start(self, node)
+	_audio.play_pack()
+	_result.text = "면 한 다발을 봉투에 담았어요."
+	_refresh_sale()
+	return true
+
+
+func _show_pack_refusal(reason: String, free: bool) -> void:
+	_result.text = SaleCopy.refusal(reason, free and _free_sale.is_reorder())
+
+
+func _batch_pack_candidates() -> Array[Node3D]:
 	if (
 		not _is_free_sale()
+		or _extruder_view
 		or _free_sale.delivered
 		or _cutting.busy()
 		or _cutting.moving()
+		or _extruder_rig.busy()
 		or _knife_button.button_pressed
-		or not _cutting.has_pieces()
+		or (not _cutting.has_pieces() and not _extruder_rig.has_bundles())
 	):
-		return result
-	var name := _product_name.text
-	if _free_sale.is_reorder():
-		for piece in _cutting.pieces:
-			if _free_sale.pack_reason(piece.sheet, name) == "":
-				result.append(piece)
-		return result
-	var selected := _cutting.selected
-	var has_selected := is_instance_valid(selected) and _cutting.pieces.has(selected)
-	if has_selected:
-		if _free_sale.pack_reason(selected.sheet, name) != "":
-			return result
-		result.append(selected)
-		var ref := SaleModel.PieceProfile.new(selected.sheet)
-		for piece in _cutting.pieces:
-			if piece == selected:
-				continue
-			if (
-				_free_sale.pack_reason(piece.sheet, name) == ""
-				and SaleModel.FreeSale.matches_profile(piece.sheet, ref)
-			):
-				result.append(piece)
-		return result
-	var named := not SaleModel.FreeSale.normalized_name(name).is_empty()
-	var seed_ref: SaleModel.PieceProfile = null
-	for piece in _cutting.pieces:
-		if _free_sale.pack_reason(piece.sheet, name) != "":
-			continue
-		if named:
-			if seed_ref == null:
-				seed_ref = SaleModel.PieceProfile.new(piece.sheet)
-				result.append(piece)
-			elif SaleModel.FreeSale.matches_profile(piece.sheet, seed_ref):
-				result.append(piece)
-		else:
-			result.append(piece)
-	return result
+		return []
+	return BatchPack.candidates(_free_sale, _cutting, _extruder_rig, _product_name.text)
 
 
 func _pack_matching() -> int:
@@ -502,75 +730,43 @@ func _pack_matching() -> int:
 		return 0
 	var packed_count := 0
 	var name := _product_name.text
-	for piece in candidates:
-		if _free_sale.pack_reason(piece.sheet, name) != "":
-			continue
-		if not _cutting.take_piece(piece):
-			continue
-		if not _free_sale.pack(piece.sheet, name):
-			_cutting.add_child(piece)
-			_cutting.pieces.append(piece)
-			continue
-		_start_pack_flight(piece, mini(packed_count * 2, 16))
-		packed_count += 1
+	for item in candidates:
+		if _pack_batch_item(item, name, mini(packed_count * 2, 16)):
+			packed_count += 1
 	if packed_count == 0:
 		return 0
 	_audio.play_pack()
 	_result.text = (
-		"면 한 장을 봉투에 담았어요." if packed_count == 1 else "면 %d장을 한꺼번에 봉투에 담았어요." % packed_count
+		"면 한 장을 봉투에 담았어요." if packed_count == 1 else "면 %d개를 한꺼번에 봉투에 담았어요." % packed_count
 	)
 	_refresh_sale()
 	return packed_count
 
 
-func _start_pack_flight(piece: SheetMesh, delay: int = 0) -> void:
-	add_child(piece)
-	(
-		_pack_flights
-		. append(
-			{
-				"delay": delay,
-				"from_pos": piece.position,
-				"from_scale": piece.scale,
-				"frames_left": PACK_FLIGHT_FRAMES,
-				"piece": piece,
-			}
-		)
-	)
-
-
-func _advance_pack_flights() -> void:
-	var kept: Array[Dictionary] = []
-	for flight in _pack_flights:
-		var piece: SheetMesh = flight["piece"]
-		if not is_instance_valid(piece):
-			continue
-		var wait: int = flight["delay"]
-		if wait > 0:
-			flight["delay"] = wait - 1
-			kept.append(flight)
-			continue
-		var left: int = flight["frames_left"] - 1
-		flight["frames_left"] = left
-		if left <= 0:
-			piece.queue_free()
-			continue
-		var t := smoothstep(0.0, 1.0, 1.0 - float(left) / PACK_FLIGHT_FRAMES)
-		var from_pos: Vector3 = flight["from_pos"]
-		var from_scale: Vector3 = flight["from_scale"]
-		var arc := Vector3(0.0, sin(PI * t) * 0.08, 0.0)
-		piece.position = from_pos.lerp(PACK_FLIGHT_TARGET, t) + arc
-		piece.scale = from_scale.lerp(from_scale * 0.25, t)
-		kept.append(flight)
-	_pack_flights = kept
-
-
-func _clear_pack_flights() -> void:
-	for flight in _pack_flights:
-		var piece: SheetMesh = flight["piece"]
-		if is_instance_valid(piece):
-			piece.queue_free()
-	_pack_flights.clear()
+func _pack_batch_item(item: Node3D, name: String, delay: int) -> bool:
+	if item is SheetMesh:
+		var piece := item as SheetMesh
+		if _free_sale.pack_reason(piece.sheet, name) != "" or not _cutting.take_piece(piece):
+			return false
+		if not _free_sale.pack(piece.sheet, name):
+			_cutting.add_child(piece)
+			_cutting.pieces.append(piece)
+			return false
+		_pack_flights.start(self, piece, delay)
+		return true
+	var data := _extruder_rig.bundle_data(item)
+	if (
+		data == null
+		or _free_sale.pack_bundle_reason(data, name) != ""
+		or not _extruder_rig.take_bundle(item)
+	):
+		return false
+	if not _free_sale.pack_bundle(data, name):
+		add_child(item)
+		_extruder_rig.bundles.append(item)
+		return false
+	_pack_flights.start(self, item, delay)
+	return true
 
 
 func _deliver() -> bool:
@@ -580,7 +776,7 @@ func _deliver() -> bool:
 		_audio.play_deliver()
 		_counter.trigger_celebration()
 		_result.text = "면 한 봉투를 팔았어요."
-		if _free_sale.is_first_bag() and _free_sale.product != null:
+		if _free_sale.last_delivered_named and _free_sale.product != null:
 			_product_name.text = _free_sale.product.name
 			_result.text += "\n상품 이름을 기록했어요."
 		_refresh_sale()
@@ -600,8 +796,8 @@ func _product_name_changed(new_name: String) -> void:
 		not SaleModel.FreeSale.normalized_name(new_name).is_empty()
 		and not _free_sale.can_name_bag()
 	):
-		_result.text = REASONS["mixed_bag"]
-	elif _result.text == REASONS["mixed_bag"]:
+		_result.text = SaleCopy.REASONS["mixed_bag"]
+	elif _result.text == SaleCopy.REASONS["mixed_bag"]:
 		_result.text = ""
 	_refresh_sale()
 
@@ -609,13 +805,23 @@ func _product_name_changed(new_name: String) -> void:
 func _refresh_sale() -> void:
 	_refresh_guide()
 	var piece := _cutting.selected
-	var selected := is_instance_valid(piece) and _cutting.pieces.has(piece)
+	var selected_sheet := is_instance_valid(piece) and _cutting.pieces.has(piece)
+	var bundle_node := _extruder_rig.selected_bundle
+	var selected_bundle := is_instance_valid(bundle_node) and _extruder_rig.bundles.has(bundle_node)
+	var selected := selected_sheet or selected_bundle
 	var free := _is_free_sale()
+	for ctrl in _roller_controls:
+		ctrl.visible = not _extruder_view
+	_extruder_controls.visible = free and _extruder_view
+	if _extruder_controls.visible:
+		_extruder_controls.refresh(_extruder)
+	_selection.visible = not _extruder_view
+	_pack_button.visible = not _extruder_view
 	_pack_button.disabled = not _can_pack_selected()
-	var batch_candidates: Array[SheetMesh] = []
-	if free:
+	var batch_candidates: Array[Node3D] = []
+	if free and not _extruder_view:
 		batch_candidates = _batch_pack_candidates()
-	_pack_all_button.visible = free
+	_pack_all_button.visible = free and not _extruder_view
 	_pack_all_button.disabled = batch_candidates.is_empty()
 	var batch_label := "모두 봉투에 담기"
 	if _free_sale.is_reorder():
@@ -627,7 +833,8 @@ func _refresh_sale() -> void:
 		if not batch_candidates.is_empty()
 		else batch_label
 	)
-	_deliver_button.text = ("손님에게 건네기 · %d" % SaleModel.FreeSale.BAG_PRICE if free else "손님에게 건네기")
+	var bag_price := maxi(SaleModel.FreeSale.BAG_PRICE, _free_sale.current_bag_price())
+	_deliver_button.text = ("손님에게 건네기 · %d" % bag_price if free else "손님에게 건네기")
 	_deliver_button.disabled = (
 		not _free_sale.can_deliver(_product_name.text)
 		if free
@@ -636,55 +843,44 @@ func _refresh_sale() -> void:
 	_product_name.visible = (
 		free
 		and _free_sale.is_first_bag()
-		and (not _free_sale.delivered or _free_sale.product != null)
+		and (not _free_sale.delivered or _free_sale.last_delivered_named)
 	)
 	_product_name.editable = not _free_sale.delivered
 	_reorder_dialogue.visible = free and _free_sale.is_reorder() and not _free_sale.delivered
-	_dough_button.visible = free
+	_dough_button.visible = free and not _extruder_view
 	_dough_button.disabled = not _can_buy_dough()
+	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
+	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
+	_buy_extruder_button.text = SaleCopy.extruder_buy_label(_free_sale)
+	SaleCopy.style_buy_button(_buy_extruder_button, _free_sale.can_buy_extruder())
+	var owned := free and _free_sale.extruder_owned
+	_view_bar.visible = owned
+	var can_nav := _can_switch_view()
+	for button in [_roller_view_button, _bench_nav_button, _extruder_view_button]:
+		button.disabled = not can_nav
+	_roller_view_button.set_pressed_no_signal(not _extruder_view and not _wants_cutting_view())
+	_bench_nav_button.set_pressed_no_signal(not _extruder_view and _wants_cutting_view())
+	_extruder_view_button.set_pressed_no_signal(_extruder_view)
 	_view_button.visible = (
-		free and not _is_laid_out() and (_free_cutting_view or _cutting.has_pieces())
+		free and not owned and not _is_laid_out() and (_free_cutting_view or _cutting.has_pieces())
 	)
-	_view_button.disabled = not _can_switch_view()
+	_view_button.disabled = not can_nav
 	_view_button.text = "롤러 보기" if _free_cutting_view else "작업대 보기"
 	_next_order_button.visible = (
 		_free_sale.has_next_customer() if free else _sale.sales != 0 and not _second_order
 	)
 	_next_order_button.text = "다음 손님" if free else "다음 주문"
-	_next_order_button.disabled = _cutting.busy() or _cutting.moving()
+	_next_order_button.disabled = _cutting.busy() or _cutting.moving() or _extruder_rig.busy()
 	_retry_order_button.visible = _order_can_be_retried()
 	_retry_order_button.disabled = _cutting.busy() or _cutting.moving()
 	_deliver_button.visible = not _next_order_button.visible
-	_selection.text = "선택한 면" if selected else "선택한 면 없음"
-	if free and selected:
-		_selection.text = "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(piece.sheet)
-	_measure.visible = selected and not _cutting.busy() and not _cutting.moving()
-	_outline.visible = _measure.visible
-	if _measure.visible:
-		var frame := piece.global_transform.orthonormalized()
-		var bounds := SaleModel.footprint(piece.sheet)
-		var size := Vector2(bounds.size) * Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
-		var center := (
-			(Vector2(bounds.position) + Vector2(bounds.size) * 0.5)
-			* Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
-		)
-		center -= Vector2(piece.sheet.width(), piece.sheet.length()) * 0.5
-		_outline.transform = frame
-		_outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
-		_outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
-		var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
-		_measure.transform = frame
-		_measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
-		# Keep the ruler outside the whole group, so it cannot hide an adjacent strip.
-		var left := INF
-		for other in _cutting.pieces:
-			left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
-		_measure.position.x = left - 0.02
+	_refresh_selection_visual(piece, selected_sheet, bundle_node, selected_bundle, free)
 
 	if free:
 		_refresh_free_counter()
 	else:
 		_counter.customer_kind = Counter.CustomerKind.FIRST
+		_counter.customer_present = true
 		_counter.portrait_index = 1 if _second_order else 0
 		_counter.packed = _sale.bag != null
 		_counter.sold = _sale.sales != 0
@@ -695,6 +891,50 @@ func _refresh_sale() -> void:
 		)
 	_counter.sealed = _counter.sold or not _deliver_button.disabled
 	_counter.queue_redraw()
+
+
+func _refresh_selection_visual(
+	piece: SheetMesh, selected_sheet: bool, bundle_node: Node3D, selected_bundle: bool, free: bool
+) -> void:
+	var selected := selected_sheet or selected_bundle
+	_selection.text = "선택한 면" if selected else "선택한 면 없음"
+	if free and selected_sheet:
+		_selection.text = "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(piece.sheet)
+	elif free and selected_bundle:
+		var data := _extruder_rig.bundle_data(bundle_node)
+		if data != null:
+			_selection.text = (
+				"%s · %.1f cm (약 %.1f g)"
+				% [ExtruderModel.die_label(data.die), data.length * 100.0, data.grams]
+			)
+	var idle := not _extruder_view and not _cutting.busy() and not _cutting.moving()
+	_measure.visible = idle and selected_sheet
+	_outline.visible = idle and not _extruder_rig.busy() and selected
+	if _measure.visible:
+		var frame := piece.global_transform.orthonormalized()
+		var bounds := SaleModel.footprint(piece.sheet)
+		var cell := Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
+		var size := Vector2(bounds.size) * cell
+		var center := (
+			(Vector2(bounds.position) + Vector2(bounds.size) * 0.5) * cell
+			- Vector2(piece.sheet.width(), piece.sheet.length()) * 0.5
+		)
+		_outline.transform = frame
+		_outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
+		_outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
+		var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
+		_measure.transform = frame
+		_measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
+		var left := INF
+		for other in _cutting.pieces:
+			left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
+		_measure.position.x = left - 0.02
+	elif _outline.visible and selected_bundle:
+		var data := _extruder_rig.bundle_data(bundle_node)
+		if data != null:
+			_outline.transform = bundle_node.global_transform.orthonormalized()
+			_outline.scale = Vector3(ExtruderRig.BUNDLE_HIT_WIDTH + 0.004, 1.0, data.length + 0.004)
+			_outline.position = bundle_node.global_position + Vector3(0.0, 0.004, 0.0)
 
 
 func _refresh_free_counter() -> void:
@@ -712,43 +952,14 @@ func _refresh_free_counter() -> void:
 	else:
 		_counter.customer_kind = Counter.CustomerKind.ANONYMOUS
 		_counter.portrait_index = 1
+	_counter.customer_present = not (_free_sale.is_reorder() and sold)
 	_counter.packed = not sold and grams > 0.0
 	_counter.sold = sold
-	var request := "자유 판매"
-	if _free_sale.is_reorder():
-		var profile := _free_sale.product.reference
-		request = (
-			"역시 이 맛이에요! 다음에도 또 올게요."
-			if sold
-			else (
-				"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · %s"
-				% [
-					profile.width * 100.0,
-					profile.length * 100.0,
-					profile.mean_thickness * 1000.0,
-					_outline_label(profile.coverage)
-				]
-			)
-		)
-	elif sold:
-		if _free_sale.is_first_bag() and _free_sale.product != null:
-			request = "‘%s’? 처음 듣는 이름인데, 맛있겠네요." % _free_sale.product.name
-		elif SHAPE_REACTIONS.has(_free_sale.recognized_shape):
-			request = SHAPE_REACTIONS[_free_sale.recognized_shape]
-		else:
-			request = "고마워요! 집에서 맛있게 먹어 볼게요."
+	var request := SaleCopy.free_request(_free_sale)
 	_order.text = (
-		"%s\n봉투 %.1f / %.0f g\n재료비 %d · 판매 수입 %d"
-		% [request, grams, minimum, _free_sale.expenses, _free_sale.revenue]
+		"%s\n봉투 %.1f / %.0f g\n보유 %d (판매 수입 %d · 재료비 %d)"
+		% [request, grams, minimum, _free_sale.balance(), _free_sale.revenue, _free_sale.expenses]
 	)
-
-
-static func _outline_label(coverage: float) -> String:
-	if coverage >= 0.95:
-		return "반듯한 모양"
-	if coverage >= 0.80:
-		return "모서리가 둥근 모양"
-	return "굴곡진 모양"
 
 
 func _refresh_guide() -> void:

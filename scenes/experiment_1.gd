@@ -78,7 +78,7 @@ func _build_panel() -> void:
 	_connect_cutting_controls()
 	_lay_out_button.text = "펼치기"
 	row.add_child(_lay_out_button)
-	_knife_button.text = "칼"
+	_knife_button.text = "파스타 커터"
 	row.add_child(_knife_button)
 	var reset := Button.new()
 	reset.text = "두 장 처음부터"

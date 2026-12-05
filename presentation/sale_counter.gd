@@ -11,6 +11,7 @@ const PASTA_BAG := preload("res://assets/pasta_bag.png")
 const CELEBRATE_DURATION := 0.7
 
 var customer_kind := CustomerKind.FIRST
+var customer_present := true
 var packed := false
 var portrait_index := 0
 var sealed := false
@@ -38,10 +39,11 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	draw_style_box(_panel(), Rect2(Vector2.ZERO, size))
-	var portrait := CUSTOMER_PORTRAITS[clampi(portrait_index, 0, CUSTOMER_PORTRAITS.size() - 1)]
-	draw_texture_rect(portrait, Rect2(80, 10, 150, 150), false)
-	_draw_customer_badge()
-	if packed or sold:
+	if customer_present:
+		var portrait := CUSTOMER_PORTRAITS[clampi(portrait_index, 0, CUSTOMER_PORTRAITS.size() - 1)]
+		draw_texture_rect(portrait, Rect2(80, 10, 150, 150), false)
+		_draw_customer_badge()
+	if (packed or sold) and customer_present:
 		var pulse := sin(_celebrate * PI)
 		var lift := -pulse * 6.0
 		var grow := pulse * 4.0

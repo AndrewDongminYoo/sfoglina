@@ -230,6 +230,7 @@ func _lay_out() -> bool:
 	_settle_frames_left = 0
 	_laid_out.append(_sheet_mesh)
 	_sheet_mesh.hide()
+	_audio.play_lay_out()
 	_place_sheet()
 	return true
 
@@ -268,6 +269,7 @@ func _fold() -> bool:
 	# A rebuilt grid has new node indices, so a held edge is let go.
 	_holding = false
 	_lay_flat(_sheet_mesh)
+	_audio.play_fold()
 	_place_sheet()
 	return true
 
@@ -289,6 +291,7 @@ func _letter_fold() -> bool:
 	_sheet_mesh.sheet.letter_fold()
 	_holding = false
 	_lay_flat(_sheet_mesh)
+	_audio.play_fold()
 	_place_sheet()
 	return true
 
@@ -303,6 +306,7 @@ func _turn() -> bool:
 		return false
 	_holding = false
 	_lay_flat(_sheet_mesh)
+	_audio.play_turn()
 	_place_sheet()
 	return true
 
@@ -535,9 +539,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_place_sheet()
 
 
+func _roller_input_enabled() -> bool:
+	return true
+
+
 func _scroll_dial(steps: int) -> void:
 	if (
-		_viewing_cutting
+		not _roller_input_enabled()
+		or _viewing_cutting
 		or _is_laid_out()
 		or _feed_frames_left > 0
 		or _roller.in_pass()
@@ -558,10 +567,10 @@ func _scroll_dial(steps: int) -> void:
 func _press(screen_position: Vector2) -> void:
 	if _feed_frames_left > 0:
 		return
-	if _on_crank(screen_position):
+	if _roller_input_enabled() and _on_crank(screen_position):
 		_cranking = true
 		_gesture_mouse = screen_position
-	elif _near(_rig.dial_position(), screen_position):
+	elif _roller_input_enabled() and _near(_rig.dial_position(), screen_position):
 		# The dial turns by a drag around it, like the crank, not by taps: a tap
 		# could jump several settings at once without the hand noticing.
 		_dialing = true
@@ -571,9 +580,9 @@ func _press(screen_position: Vector2) -> void:
 		and _cutting.press(_bench_point(screen_position), _knife_button.button_pressed)
 	):
 		_place_sheet()
-	elif _roller.in_pass():
+	elif _roller_input_enabled() and _roller.in_pass():
 		_press_hanging(screen_position)
-	elif not _roller.loaded and not _is_laid_out():
+	elif _roller_input_enabled() and not _roller.loaded and not _is_laid_out():
 		_grab(screen_position)
 
 
@@ -677,6 +686,8 @@ func _fold_if_dragged() -> void:
 		return
 	if (grid.drag_point.x - _fold_press.x) * grid.laid.direction() <= -FOLD_DRAG:
 		_folded = grid.laid.fold_at_tip()
+		if _folded:
+			_audio.play_fold()
 
 
 ## The hand lets go of the hanging part, which then hangs from the gap again.
