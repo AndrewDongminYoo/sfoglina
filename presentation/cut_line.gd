@@ -9,6 +9,8 @@ extends RefCounted
 
 ## A drag shorter than this, in meters, cuts nothing.
 const MIN_DRAG := 0.03
+## Fraction of the dough span along the cut line that the drag must cover to cut.
+const MIN_COVERAGE := 0.7
 
 
 ## The end of the ruler for a drag from `press` to `pointer`. The ruler goes
@@ -64,6 +66,28 @@ static func overlap(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
 	return covered
 
 
+## Total length of dough along the full cut line across or along `sheet`.
+static func cut_span(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
+	var half := Vector2(sheet.width(), sheet.length()) * 0.5
+	var total := 0.0
+	if runs_across(a, b):
+		if absf(a.y) >= half.y:
+			return 0.0
+		var row := mini(floori((a.y + half.y) / sheet.cell_length), sheet.length_cells - 1)
+		for column in sheet.width_cells:
+			if sheet.present[sheet.index(row, column)] == 1:
+				total += sheet.cell_width
+		return total
+	var boundary := _column(sheet, a.x)
+	if boundary < 1 or boundary >= sheet.width_cells:
+		return 0.0
+	for row in sheet.length_cells:
+		var on_left := sheet.present[sheet.index(row, boundary - 1)] == 1
+		if on_left and sheet.present[sheet.index(row, boundary)] == 1:
+			total += sheet.cell_length
+	return total
+
+
 ## Length of the part of the segment from `p` to `q` that lies in [low, high].
 static func _span(p: float, q: float, low: float, high: float) -> float:
 	return maxf(0.0, minf(maxf(p, q), high) - maxf(minf(p, q), low))
@@ -71,9 +95,10 @@ static func _span(p: float, q: float, low: float, high: float) -> float:
 
 ## Cut the piece from edge to edge along the line from `a` to `b`. Returns the two
 ## pieces (see SheetModel.cut_across and cut_along), or none when the drag is too
-## short or the line misses the dough.
+## short, misses the dough, or covers less than MIN_COVERAGE of the dough span.
 static func cut(sheet: SheetModel, a: Vector2, b: Vector2) -> Array[SheetModel]:
-	if not long_enough(a, b) or overlap(sheet, a, b) <= 0.0:
+	var total := cut_span(sheet, a, b)
+	if not long_enough(a, b) or total <= 0.0 or overlap(sheet, a, b) < total * MIN_COVERAGE - 1e-6:
 		var none: Array[SheetModel] = []
 		return none
 	if runs_across(a, b):

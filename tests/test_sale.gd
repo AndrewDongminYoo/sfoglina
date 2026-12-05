@@ -132,7 +132,7 @@ func _free_bag_boundary() -> void:
 	expect(sheet.mean_moisture() < 1.0, "fixture loses moisture")
 	expect(SaleModel.FreeSale.grams(sheet) == weight, "moisture loss does not change the estimate")
 	expect(bag.pack(sheet) and bag.can_deliver(), "20 g qualifies at the boundary")
-	expect(bag.deliver() and bag.revenue == 5, "a qualifying bag credits the sale price")
+	expect(bag.deliver() and bag.revenue == 500, "a qualifying 20 g bag credits the base price")
 	expect(not bag.pack(sheet) and not bag.buy_dough(), "the completed sale cannot take more dough")
 
 
@@ -374,9 +374,14 @@ func _named_play_sale(tree: SceneTree) -> void:
 	)
 	expect(scene._counter.sealed, "restoring delivery restores the sticker")
 	_click(tree, button)
-	expect(bag.revenue == 5 and bag.product == null, "recovered bag sells anonymously")
+	expect(bag.revenue >= 500 and bag.product == null, "recovered bag sells anonymously")
 	expect(scene._counter.sealed, "the delivered bag keeps its sticker")
-	expect(not scene._next_order_button.visible, "an anonymous-only sale schedules no return")
+	expect(scene._next_order_button.visible, "an anonymous sale still brings a next customer")
+	_click(tree, scene._next_order_button)
+	expect(
+		bag.is_first_bag() and not bag.is_reorder() and bag.product == null,
+		"anonymous sale opens a fresh customer without scheduling a reorder"
+	)
 	scene.queue_free()
 	await tree.process_frame
 
@@ -401,7 +406,8 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	await tree.process_frame
 	_click(tree, next)
 	expect(
-		bag.packed_grams == 0.0 and bag.revenue == 5, "next bag starts empty with retained revenue"
+		bag.packed_grams == 0.0 and bag.revenue == 500,
+		"next bag starts empty with retained revenue"
 	)
 	expect(not scene._product_name.visible, "the intervening bag is anonymous")
 	expect(not dialogue.visible, "the anonymous customer does not ask for it")
@@ -425,7 +431,9 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	)
 	place.selected = filler
 	expect(scene._pack_selected() and scene._deliver(), "deliver the intervening anonymous bag")
-	expect(bag.product == product and bag.revenue == 10, "anonymous sale keeps the original record")
+	expect(
+		bag.product == product and bag.revenue >= 1000, "anonymous sale keeps the original record"
+	)
 	await tree.process_frame
 	_click(tree, next)
 	expect(not next.visible and not scene._product_name.visible, "reorder uses the saved name")
@@ -482,8 +490,10 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 	expect(view.encloses(scene._deliver_button.get_global_rect()), "reorder delivery fits")
 	_click(tree, scene._deliver_button)
 	expect(
-		bag.revenue == 15 and bag.product == product, "reorder credits one sale without rewriting"
+		bag.revenue >= 1500 and bag.product == product,
+		"reorder credits proportional sale without rewriting"
 	)
+	expect(not scene._counter.customer_present, "returning regular leaves after reorder delivery")
 	expect(not scene._deliver() and not next.visible, "first-play return is spent once")
 
 

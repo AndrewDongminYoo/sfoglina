@@ -7,6 +7,7 @@ extends Node
 
 const SAMPLE_RATE := 22050
 const CRANK_STEP_RADIANS := 0.55
+const EXTRUDER_STEP_METERS := 0.025
 
 var _crank_player := AudioStreamPlayer.new()
 var _sfx_player := AudioStreamPlayer.new()
@@ -16,7 +17,14 @@ var _dial_stream: AudioStreamWAV
 var _cut_stream: AudioStreamWAV
 var _pack_stream: AudioStreamWAV
 var _deliver_stream: AudioStreamWAV
+var _motor_stream: AudioStreamWAV
+var _snip_stream: AudioStreamWAV
+var _fold_stream: AudioStreamWAV
+var _turn_stream: AudioStreamWAV
+var _lay_out_stream: AudioStreamWAV
+var _discard_stream: AudioStreamWAV
 var _crank_accumulated := 0.0
+var _extruder_accumulated := 0.0
 
 
 func _init() -> void:
@@ -25,6 +33,12 @@ func _init() -> void:
 	_cut_stream = _make_cut_sound()
 	_pack_stream = _make_pack_sound()
 	_deliver_stream = _make_deliver_chime()
+	_motor_stream = _make_motor_hum()
+	_snip_stream = _make_snip_sound()
+	_fold_stream = _make_fold_sound()
+	_turn_stream = _make_turn_sound()
+	_lay_out_stream = _make_lay_out_sound()
+	_discard_stream = _make_discard_sound()
 	add_child(_crank_player)
 	add_child(_sfx_player)
 	add_child(_chime_player)
@@ -73,6 +87,36 @@ func play_pack() -> void:
 
 func play_deliver() -> void:
 	_play(_chime_player, _deliver_stream, -8.0, 1.0)
+
+
+func on_extruder_tick(delta_meters: float) -> void:
+	if delta_meters <= 0.0:
+		return
+	_extruder_accumulated += delta_meters
+	if _extruder_accumulated < EXTRUDER_STEP_METERS:
+		return
+	_extruder_accumulated = fmod(_extruder_accumulated, EXTRUDER_STEP_METERS)
+	_play(_crank_player, _motor_stream, -15.0, 1.0)
+
+
+func play_snip() -> void:
+	_play(_sfx_player, _snip_stream, -9.0, 1.0)
+
+
+func play_fold() -> void:
+	_play(_sfx_player, _fold_stream, -9.0, 1.0)
+
+
+func play_turn() -> void:
+	_play(_sfx_player, _turn_stream, -11.0, 1.0)
+
+
+func play_lay_out() -> void:
+	_play(_sfx_player, _lay_out_stream, -9.0, 1.0)
+
+
+func play_discard() -> void:
+	_play(_sfx_player, _discard_stream, -9.0, 1.0)
 
 
 func _play(
@@ -160,6 +204,105 @@ static func _make_deliver_chime() -> AudioStreamWAV:
 			var t2 := t - 0.095
 			note2 = (sin(TAU * 659.25 * t2) + 0.22 * sin(TAU * 1318.5 * t2)) * exp(-t2 * 7.5)
 		samples[i] = clampf(note1 * 0.42 + note2 * 0.48, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_motor_hum() -> AudioStreamWAV:
+	var duration := 0.08
+	var samples := _build_samples(duration)
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var env := sin(PI * t / duration)
+		var hum := sin(TAU * 110.0 * t) * 0.55 + sin(TAU * 220.0 * t) * 0.25
+		samples[i] = clampf(hum * env * 0.5, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_snip_sound() -> AudioStreamWAV:
+	var duration := 0.075
+	var samples := _build_samples(duration)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4104
+	var lp := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var attack := minf(1.0, t / 0.008)
+		var thud := sin(TAU * lerpf(210.0, 120.0, t / duration) * t) * exp(-t * 42.0) * 0.55
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.32)
+		var slice := lp * exp(-t * 55.0) * 0.45
+		samples[i] = clampf((thud + slice) * attack * 0.78, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_fold_sound() -> AudioStreamWAV:
+	var duration := 0.11
+	var samples := _build_samples(duration)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4105
+	var lp := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var attack := minf(1.0, t / 0.012)
+		var env := attack * exp(-t * 26.0)
+		var thump := sin(TAU * lerpf(130.0, 75.0, t / duration) * t) * 0.65
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.18)
+		samples[i] = clampf((thump + lp * 0.45) * env * 0.78, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_turn_sound() -> AudioStreamWAV:
+	var duration := 0.10
+	var samples := _build_samples(duration)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4106
+	var lp := 0.0
+	var prev := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var env := sin(PI * t / duration)
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.25)
+		var brush := lp - prev * 0.55
+		prev = lp
+		samples[i] = clampf(brush * env * 0.85, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_lay_out_sound() -> AudioStreamWAV:
+	var duration := 0.18
+	var samples := _build_samples(duration)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4107
+	var lp := 0.0
+	var prev := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var glide_env := sin(PI * minf(1.0, t / 0.13))
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.22)
+		var glide := (lp - prev * 0.5) * glide_env * 0.55
+		prev = lp
+		var settle := 0.0
+		if t >= 0.09:
+			var ts := t - 0.09
+			settle = sin(TAU * 115.0 * ts) * exp(-ts * 32.0) * 0.5
+		samples[i] = clampf(glide + settle, -1.0, 1.0)
+	return _to_wav(samples)
+
+
+static func _make_discard_sound() -> AudioStreamWAV:
+	var duration := 0.14
+	var samples := _build_samples(duration)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4108
+	var lp := 0.0
+	for i in samples.size():
+		var t := float(i) / SAMPLE_RATE
+		var drop := sin(TAU * lerpf(190.0, 70.0, t / duration) * t) * exp(-t * 22.0) * 0.55
+		lp = lerpf(lp, rng.randf_range(-1.0, 1.0), 0.2)
+		var thud := 0.0
+		if t >= 0.05:
+			var td := t - 0.05
+			thud = (sin(TAU * 95.0 * td) * 0.5 + lp * 0.4) * exp(-td * 34.0)
+		samples[i] = clampf(drop + thud, -1.0, 1.0)
 	return _to_wav(samples)
 
 
