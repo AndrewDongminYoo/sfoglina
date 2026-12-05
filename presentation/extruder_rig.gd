@@ -11,8 +11,9 @@ const RULER_LENGTH := 0.30
 const CURVE_RADIUS := 0.042
 const CURVE_SEGMENTS := 12
 const BUNDLE_LANE_X := -0.17
-const BUNDLE_LANE_Z_START := 0.06
-const BUNDLE_LANE_STEP := 0.055
+const BUNDLE_LANE_X_STEP := 0.042
+const BUNDLE_LANE_Z := 0.22
+const BUNDLE_LANE_Z_ROW_STEP := 0.36
 const BUNDLE_HIT_WIDTH := 0.032
 
 var bundles: Array[Node3D] = []
@@ -165,8 +166,8 @@ func add_bench_bundle(bundle: ExtruderModel.ExtrudedBundle, parent: Node3D) -> N
 	node.set_meta("bundle", bundle)
 	var slot := _next_free_slot()
 	node.set_meta("slot", slot)
-	var z := BUNDLE_LANE_Z_START + float(slot % 6) * BUNDLE_LANE_STEP
-	var x := BUNDLE_LANE_X + float(slot / 6) * 0.04
+	var x := BUNDLE_LANE_X + float(slot % 8) * BUNDLE_LANE_X_STEP
+	var z := BUNDLE_LANE_Z + float(slot / 8) * BUNDLE_LANE_Z_ROW_STEP
 	var target_pos := Vector3(x, 0.004, z)
 	node.position = target_pos
 	_populate_bundle_visual(node, bundle)

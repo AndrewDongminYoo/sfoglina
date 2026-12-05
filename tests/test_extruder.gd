@@ -251,19 +251,29 @@ func _play_extruder_flow(tree: SceneTree) -> void:
 	)
 	expect(not scene._pack_button.disabled, "newly extruded bundle can be packed immediately")
 
-	# Removing an earlier bundle frees its slot instead of overlapping the last bundle.
+	# Long and short adjacent bundles do not overlap and remain independently selectable.
 	var rig: ExtruderRig = scene._extruder_rig
+	var long_b := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.SPAGHETTI, 0.32, 6.5)
+	var short_b := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.SPAGHETTI, 0.20, 4.1)
 	rig.clear_bundles()
-	var sample := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.SPAGHETTI, 0.24, 5.0)
-	var b0 := rig.add_bench_bundle(sample, scene)
-	var b1 := rig.add_bench_bundle(sample, scene)
+	var b0 := rig.add_bench_bundle(long_b, scene)
+	var b1 := rig.add_bench_bundle(short_b, scene)
 	for _f in 15:
 		rig.advance_drops()
 	var p0 := b0.position
 	var p1 := b1.position
+	expect(
+		absf(p1.x - p0.x) > ExtruderRig.BUNDLE_HIT_WIDTH,
+		"adjacent bundle slots are spaced wider than their hit footprint"
+	)
+	expect(
+		rig.press_bench(Vector2(p1.x, p1.z)) and rig.selected_bundle == b1,
+		"shorter second bundle can be selected independently of a longer first bundle"
+	)
+	rig.release_bench(scene._cutting.bench)
 	expect(rig.take_bundle(b0), "first bundle can be removed")
 	b0.queue_free()
-	var b2 := rig.add_bench_bundle(sample, scene)
+	var b2 := rig.add_bench_bundle(short_b, scene)
 	for _f in 15:
 		rig.advance_drops()
 	expect(
