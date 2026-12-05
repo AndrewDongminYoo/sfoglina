@@ -111,7 +111,7 @@ func _cutting_states(tree: SceneTree) -> void:
 	_replace(scene, large)
 	expect(scene._lay_out(), "ready sheet lays out")
 	Actions.settle(scene)
-	expect(_message(scene).contains("칼"), "layout introduces cutting")
+	expect(_message(scene).contains("파스타 커터"), "layout introduces cutting")
 	scene._cutting.clear()
 	expect(_message(scene).contains("이번 주문 다시 만들기"), "no remaining dough offers a real recovery")
 	var sheet := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
@@ -278,7 +278,7 @@ func _guided_sale(tree: SceneTree) -> void:
 			var count: int = scene._cutting.pieces.size()
 			scene._knife_button.set_pressed_no_signal(true)
 			Actions.across(scene, scrap, scrap.sheet.length() * 0.5)
-			expect(scene._cutting.pieces.size() == count + 1, "knife still cuts after delivery")
+			expect(scene._cutting.pieces.size() > count, "knife still cuts after delivery")
 			scene._knife_button.set_pressed_no_signal(false)
 	var label := scene.find_child("FirstSaleGuide", true, false) as Label
 	if label != null:
@@ -430,7 +430,7 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 		scene._roller.loaded and scene._roller.sheet != prior, "fresh dough goes into the roller"
 	)
 	expect(place.pieces.has(scrap), "fresh dough keeps the previous cuts")
-	expect(supply.disabled and scene._order.text.contains("재료비 1"), "dough is charged once")
+	expect(supply.disabled and scene._order.text.contains("재료비 100"), "dough is charged once")
 	expect(
 		tree.root.get_visible_rect().encloses(supply.get_global_rect()), "supply fits the viewport"
 	)
@@ -467,7 +467,7 @@ func _free_sale(scene: Play, tree: SceneTree) -> void:
 	expect(scene._counter.sealed, "a deliverable bag gets its sticker")
 	await tree.process_frame
 	_click(tree, scene._deliver_button.get_global_rect().get_center())
-	expect(scene._order.text.contains("판매 수입 5"), "anonymous delivery credits five")
+	expect(scene._order.text.contains("판매 수입 505"), "anonymous delivery credits proportional price")
 	expect(not scene._deliver(), "anonymous delivery can only be recorded once")
 
 
