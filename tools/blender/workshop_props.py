@@ -133,61 +133,98 @@ def _section_mesh(name, sections, materials):
 
 
 def _knife():
-    steel = _material("Satin stainless steel", (0.51, 0.54, 0.56), 0.31, 0.92)
-    edge = _material("Polished edge", (0.66, 0.69, 0.70), 0.18, 0.95)
-    walnut = _material("Oiled walnut handle", (0.18, 0.079, 0.036), 0.52)
-    sections = []
-    # Each section describes the spine, the shoulder of the bevel, and the edge.
-    for length, bottom, top, half in (
-        (0.0, 0.0, 0.0002, 0.00006),
-        (0.011, 0.0010, 0.012, 0.00043),
-        (0.026, 0.0005, 0.019, 0.00067),
-        (0.068, 0.0002, 0.022, 0.00083),
-        (0.090, 0.0020, 0.020, 0.00083),
-    ):
-        shoulder = min(bottom + 0.0035, (top + bottom) / 2)
-        thin = min(0.00011, half * 0.5)
-        sections.append(
-            [
-                (x, -length, z)
-                for x, z in (
-                    (half, top), (-half, top), (-half, shoulder), (-thin, bottom),
-                    (thin, bottom), (half, shoulder),
-                )
-            ]
-        )
-    blade = _section_mesh("Blade", sections, (steel, edge))
-    for face in blade.data.polygons[1:-1]:
-        if (face.index - 1) % 6 in (2, 3, 4):
-            face.material_index = 1
+    """Build a wooden-handle stainless pizza cutter with its cutting wheel edge at (0, 0, 0)."""
+    steel = _material("Satin stainless steel", (0.58, 0.61, 0.63), 0.26, 0.94)
+    edge = _material("Polished wheel edge", (0.74, 0.77, 0.79), 0.14, 0.96)
+    walnut = _material("Oiled teak handle", (0.34, 0.16, 0.065), 0.48)
 
+    wheel_radius = 0.034
+    wheel_center = (0.0, 0.0, wheel_radius)
+
+    # Circular cutting wheel lying in the YZ plane; bottom rim touches Z = 0 at (0, 0, 0).
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=48,
+        radius=wheel_radius,
+        depth=0.0016,
+        location=wheel_center,
+        rotation=(0.0, math.pi / 2.0, 0.0),
+    )
+    wheel = bpy.context.object
+    wheel.name = "Blade"
+    wheel.data.materials.append(edge)
+    bevel = wheel.modifiers.new("WheelEdge", "BEVEL")
+    bevel.width = 0.0005
+    bevel.segments = 2
+
+    # Center axle rivet.
+    bpy.ops.mesh.primitive_cylinder_add(
+        vertices=24,
+        radius=0.0042,
+        depth=0.0068,
+        location=wheel_center,
+        rotation=(0.0, math.pi / 2.0, 0.0),
+    )
+    axle = bpy.context.object
+    axle.name = "WheelAxle"
+    axle.data.materials.append(steel)
+
+    # Fork arm extending up and back from the axle along -Y / +Z.
+    tilt = 0.42
+    arm_len = 0.056
+    for side in (-0.0032, 0.0032):
+        _surface(
+            "ForkArm",
+            (0.0018, arm_len, 0.011),
+            (
+                side,
+                -math.cos(tilt) * arm_len * 0.5,
+                wheel_radius + math.sin(tilt) * arm_len * 0.5,
+            ),
+            steel,
+            0.0006,
+        )
+        bpy.context.object.rotation_euler = (-tilt, 0.0, 0.0)
+
+    # Curved finger guard collar between fork and wooden handle.
+    guard_y = -math.cos(tilt) * (arm_len - 0.004)
+    guard_z = wheel_radius + math.sin(tilt) * (arm_len - 0.004)
+    _surface(
+        "FingerGuard",
+        (0.038, 0.004, 0.014),
+        (0.0, guard_y, guard_z),
+        steel,
+        0.0012,
+    )
+    bpy.context.object.rotation_euler = (-tilt, 0.0, 0.0)
+
+    # Tapered wooden handle extending along the same axis.
+    handle_start = arm_len
     sections = []
     angles = [math.tau * step / 20 for step in range(20)]
-    for length, half_x, half_z in (
-        (0.087, 0.003, 0.005), (0.094, 0.0061, 0.0075),
-        (0.116, 0.0068, 0.0085), (0.156, 0.0064, 0.0080),
-        (0.172, 0.0062, 0.0078), (0.178, 0.0048, 0.0062), (0.180, 0.001, 0.002),
+    for offset, radius in (
+        (0.0, 0.0065),
+        (0.012, 0.0085),
+        (0.055, 0.0105),
+        (0.095, 0.0112),
+        (0.112, 0.0095),
+        (0.118, 0.0035),
     ):
+        dist = handle_start + offset
+        cy = -math.cos(tilt) * dist
+        cz = wheel_radius + math.sin(tilt) * dist
         sections.append(
             [
-                (half_x * math.cos(angle), -length, 0.013 + half_z * math.sin(angle))
-                for angle in angles
+                (
+                    radius * math.cos(a),
+                    cy + radius * math.sin(a) * math.sin(tilt),
+                    cz + radius * math.sin(a) * math.cos(tilt),
+                )
+                for a in angles
             ]
         )
-    handle = _section_mesh("Walnut handle", sections, (walnut,))
+    handle = _section_mesh("TeakHandle", sections, (walnut,))
     for face in handle.data.polygons:
         face.use_smooth = True
-    for length, depth in ((0.115, 0.0137), (0.155, 0.0131)):
-        bpy.ops.mesh.primitive_cylinder_add(
-            vertices=24,
-            radius=0.00165,
-            depth=depth,
-            location=(0.0, -length, 0.013),
-            rotation=(0.0, math.pi / 2, 0.0),
-        )
-        rivet = bpy.context.object
-        rivet.name = "Flush rivet"
-        rivet.data.materials.append(edge)
 
 
 def main():

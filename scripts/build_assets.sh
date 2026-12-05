@@ -5,13 +5,13 @@ set -euo pipefail
 # The .glb files are committed so that CI only imports them; change the script
 # in tools/blender/, run this, and commit both. Do not edit a .glb by hand.
 #
-# Usage: BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh [pasta_machine|workshop_props]
+# Usage: BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh [pasta_machine|workshop_props|pasta_extruder]
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
 target="${1:-pasta_machine}"
-if [[ $# -gt 1 || ($target != pasta_machine && $target != workshop_props) ]]; then
-	echo "FAIL: usage is build_assets.sh [pasta_machine|workshop_props]" >&2
+if [[ $# -gt 1 || ($target != pasta_machine && $target != workshop_props && $target != pasta_extruder) ]]; then
+	echo "FAIL: usage is build_assets.sh [pasta_machine|workshop_props|pasta_extruder]" >&2
 	exit 1
 fi
 
@@ -27,6 +27,9 @@ mkdir -p assets build/assets
 if [[ $target == pasta_machine ]]; then
 	destination="$repo_dir/assets/pasta_machine.glb"
 	outputs=(pasta_machine.glb)
+elif [[ $target == pasta_extruder ]]; then
+	destination="$repo_dir/assets/pasta_extruder.glb"
+	outputs=(pasta_extruder.glb)
 else
 	destination="$repo_dir/assets"
 	outputs=(workbench.glb pasta_knife.glb)

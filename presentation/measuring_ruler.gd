@@ -8,6 +8,8 @@ const HEIGHT := 0.003
 
 var _marks := Node3D.new()
 var _ink := StandardMaterial3D.new()
+var _trim_left := MeshInstance3D.new()
+var _trim_right := MeshInstance3D.new()
 var _ticks: Array[MeshInstance3D] = []
 
 
@@ -15,9 +17,17 @@ func _init() -> void:
 	mesh = BoxMesh.new()
 	var steel := StandardMaterial3D.new()
 	steel.albedo_color = Color(0.78, 0.79, 0.8)
-	steel.metallic = 0.6
-	steel.roughness = 0.35
+	steel.metallic = 0.65
+	steel.roughness = 0.32
 	material_override = steel
+	var brass_trim := StandardMaterial3D.new()
+	brass_trim.albedo_color = Color(0.84, 0.69, 0.24)
+	brass_trim.metallic = 0.35
+	brass_trim.roughness = 0.38
+	for trim in [_trim_left, _trim_right]:
+		trim.mesh = BoxMesh.new()
+		trim.material_override = brass_trim
+		add_child(trim)
 	_ink.albedo_color = Color(0.06, 0.06, 0.06)
 	_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_marks.name = "Marks"
@@ -25,7 +35,12 @@ func _init() -> void:
 
 
 func set_length(length: float) -> void:
-	(mesh as BoxMesh).size = Vector3(WIDTH, HEIGHT, maxf(length, 0.001))
+	var safe_len := maxf(length, 0.001)
+	(mesh as BoxMesh).size = Vector3(WIDTH, HEIGHT, safe_len)
+	for pair in [[_trim_left, -WIDTH * 0.5 + 0.0015], [_trim_right, WIDTH * 0.5 - 0.0015]]:
+		var trim: MeshInstance3D = pair[0]
+		(trim.mesh as BoxMesh).size = Vector3(0.003, HEIGHT + 0.0002, safe_len)
+		trim.position = Vector3(pair[1], 0.0, 0.0)
 	_marks.position.z = -length * 0.5
 	var count := floori(length * 100.0 + 1e-6) + 1
 	while _ticks.size() < count:

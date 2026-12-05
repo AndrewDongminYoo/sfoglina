@@ -2,6 +2,7 @@ class_name CuttingPlace
 extends Node3D
 
 signal piece_cut
+signal piece_discarded(piece: Node3D)
 
 ## The free place on the bench beside the machine where a finished sheet is laid
 ## out straight and cut with a knife against a ruler.
@@ -31,7 +32,7 @@ const LAY_OUT_GAP := 0.03
 const RULER_SIZE := Vector2(0.03, 0.003)
 ## The imported knife's tip is at the origin. Tilt it so the blade shows from above.
 const KNIFE_MODEL := preload("res://assets/pasta_knife.glb")
-const KNIFE_TILT := 0.7
+const KNIFE_TILT := 0.35
 ## Height of the ruler's underside above the bench: on top of a thin sheet.
 const RULER_HEIGHT := 0.001
 
@@ -255,14 +256,16 @@ func release() -> void:
 				selected = null
 			pieces.erase(piece)
 			remove_child(piece)
-			piece.queue_free()
+			if piece_discarded.get_connections().is_empty():
+				piece.queue_free()
+			else:
+				piece_discarded.emit(piece)
 
 
-## Cut the piece that the most of the line from `a` to `b` lies over. Returns true
-## when it was cut.
-## The pieces under the line are tried in that order, so a piece that cannot be
-## cut there does not stop the knife on another one.
+## Cut every piece that the line from `a` to `b` crosses. Returns true when at least
+## one piece was cut, so two perpendicular cuts can quarter a sheet in two strokes.
 func cut(a: Vector2, b: Vector2) -> bool:
+	var any_cut := false
 	for target in _pieces_under(a, b):
 		var la := _local(target, a)
 		var lb := _local(target, b)
@@ -274,9 +277,10 @@ func cut(a: Vector2, b: Vector2) -> bool:
 				CutLine.line_at(target.sheet, la, lb),
 				CutLine.runs_across(la, lb)
 			)
-			piece_cut.emit()
-			return true
-	return false
+			any_cut = true
+	if any_cut:
+		piece_cut.emit()
+	return any_cut
 
 
 ## Put the two pieces of `target` in its place, with the cut edge of each on the
