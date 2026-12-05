@@ -12,9 +12,9 @@ const CURVE_RADIUS := 0.042
 const CURVE_SEGMENTS := 12
 const BUNDLE_LANE_X := -0.17
 const BUNDLE_LANE_X_STEP := 0.042
-const BUNDLE_LANE_Z := 0.22
-const BUNDLE_LANE_Z_ROW_STEP := 0.36
+const BUNDLE_LANE_Z_ROWS := [0.22, -0.18, -0.50, 0.50]
 const BUNDLE_HIT_WIDTH := 0.032
+const DEFAULT_BENCH := Rect2(-0.225, -0.7, 0.5, 1.4)
 
 var bundles: Array[Node3D] = []
 var selected_bundle: Node3D = null
@@ -160,15 +160,76 @@ func nozzle_world_position() -> Vector3:
 	return _strands_root.global_position + Vector3(0.0, -0.06, CURVE_RADIUS)
 
 
-func add_bench_bundle(bundle: ExtruderModel.ExtrudedBundle, parent: Node3D) -> Node3D:
+func find_free_spot(
+	bundle_length: float, bench: Rect2 = DEFAULT_BENCH, sheets: Array[SheetMesh] = []
+) -> Vector3:
+	var half_w := BUNDLE_HIT_WIDTH * 0.5
+	var half_l := maxf(bundle_length * 0.5, 0.04)
+	var min_x := bench.position.x + half_w + 0.01
+	var max_x := bench.end.x - half_w - 0.01
+	var min_z := bench.position.y + half_l + 0.02
+	var max_z := bench.end.y - half_l - 0.02
+	if min_x > max_x or min_z > max_z:
+		return Vector3.INF
+	var rows: Array[float] = []
+	for raw_z in BUNDLE_LANE_Z_ROWS:
+		var z := clampf(float(raw_z), min_z, max_z)
+		var duplicate := false
+		for seen in rows:
+			if absf(seen - z) < 0.01:
+				duplicate = true
+				break
+		if not duplicate:
+			rows.append(z)
+	for z in rows:
+		var x := maxf(BUNDLE_LANE_X, min_x)
+		while x <= max_x + 1e-6:
+			var cand := Rect2(x - half_w, z - half_l, BUNDLE_HIT_WIDTH, half_l * 2.0)
+			if _spot_clear(cand, sheets):
+				return Vector3(x, 0.004, z)
+			x += BUNDLE_LANE_X_STEP
+	return Vector3.INF
+
+
+func _spot_clear(cand: Rect2, sheets: Array[SheetMesh]) -> bool:
+	for existing in bundles:
+		if not is_instance_valid(existing):
+			continue
+		var data := bundle_data(existing)
+		if data == null:
+			continue
+		var pos: Vector3 = existing.get_meta("target_pos", existing.position)
+		var half_l := maxf(data.length * 0.5, 0.04)
+		var other := Rect2(
+			pos.x - BUNDLE_HIT_WIDTH * 0.5, pos.z - half_l, BUNDLE_HIT_WIDTH, half_l * 2.0
+		)
+		if cand.intersects(other.grow(0.004)):
+			return false
+	for piece in sheets:
+		if not is_instance_valid(piece) or piece.sheet == null:
+			continue
+		var w := piece.sheet.width()
+		var l := piece.sheet.length()
+		var p := piece.global_position
+		var rect := Rect2(p.x - w * 0.5, p.z - l * 0.5, w, l)
+		if cand.intersects(rect.grow(0.008)):
+			return false
+	return true
+
+
+func add_bench_bundle(
+	bundle: ExtruderModel.ExtrudedBundle,
+	parent: Node3D,
+	bench: Rect2 = DEFAULT_BENCH,
+	sheets: Array[SheetMesh] = []
+) -> Node3D:
+	var target_pos := find_free_spot(bundle.length, bench, sheets)
+	if not target_pos.is_finite():
+		return null
 	var node := Node3D.new()
 	node.name = "ExtrudedBundle"
 	node.set_meta("bundle", bundle)
-	var slot := _next_free_slot()
-	node.set_meta("slot", slot)
-	var x := BUNDLE_LANE_X + float(slot % 8) * BUNDLE_LANE_X_STEP
-	var z := BUNDLE_LANE_Z + float(slot / 8) * BUNDLE_LANE_Z_ROW_STEP
-	var target_pos := Vector3(x, 0.004, z)
+	node.set_meta("target_pos", target_pos)
 	node.position = target_pos
 	_populate_bundle_visual(node, bundle)
 	parent.add_child(node)
@@ -187,17 +248,6 @@ func add_bench_bundle(bundle: ExtruderModel.ExtrudedBundle, parent: Node3D) -> N
 		)
 	)
 	return node
-
-
-func _next_free_slot() -> int:
-	var occupied := {}
-	for existing in bundles:
-		if is_instance_valid(existing) and existing.has_meta("slot"):
-			occupied[existing.get_meta("slot")] = true
-	var slot := 0
-	while occupied.has(slot):
-		slot += 1
-	return slot
 
 
 func advance_drops() -> void:

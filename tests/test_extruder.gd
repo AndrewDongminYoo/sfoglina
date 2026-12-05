@@ -273,13 +273,48 @@ func _play_extruder_flow(tree: SceneTree) -> void:
 	rig.release_bench(scene._cutting.bench)
 	expect(rig.take_bundle(b0), "first bundle can be removed")
 	b0.queue_free()
-	var b2 := rig.add_bench_bundle(short_b, scene)
+	var b2 := rig.add_bench_bundle(short_b, scene, scene._cutting.bench, scene._cutting.pieces)
 	for _f in 15:
 		rig.advance_drops()
 	expect(
 		b2.position.is_equal_approx(p0) and not b2.position.is_equal_approx(p1),
 		"new bundle reuses the freed slot instead of overlapping an occupied slot"
 	)
+
+	# Bundles avoid laid-out sheet footprints and never allocate outside the bench.
+	var bench: Rect2 = scene._cutting.bench
+	var big_sheet := SheetModel.create(20, 100, 0.005, 0.0008, 1.0, 1.0)
+	var sheet_node := scene._cutting._add_piece(big_sheet, Vector3(-0.06, 0.0, 0.22))
+	var sheet_rect := Rect2(
+		sheet_node.global_position.x - big_sheet.width() * 0.5,
+		sheet_node.global_position.z - big_sheet.length() * 0.5,
+		big_sheet.width(),
+		big_sheet.length()
+	)
+	rig.clear_bundles()
+	var placed := 0
+	var all_inside := true
+	var avoids_sheet := true
+	for _i in 60:
+		var added := rig.add_bench_bundle(short_b, scene, bench, scene._cutting.pieces)
+		if added == null:
+			break
+		placed += 1
+		var target: Vector3 = added.get_meta("target_pos")
+		var half_l := short_b.length * 0.5
+		var box := Rect2(
+			target.x - ExtruderRig.BUNDLE_HIT_WIDTH * 0.5,
+			target.z - half_l,
+			ExtruderRig.BUNDLE_HIT_WIDTH,
+			short_b.length
+		)
+		all_inside = all_inside and bench.encloses(box)
+		avoids_sheet = avoids_sheet and not box.intersects(sheet_rect)
+	expect(placed > 0 and placed < 60, "bench fills cleanly and stops when no free spot remains")
+	expect(all_inside, "every allocated bundle hitbox stays strictly inside the bench")
+	expect(avoids_sheet, "allocated bundles do not overlap laid-out sheet footprints")
+	scene._cutting.clear()
+	rig.clear_bundles()
 
 	# Check movable bench rulers toggled on and off (horizontal 30 cm and vertical 60 cm).
 	var rulers: BenchRulers = scene._bench_rulers

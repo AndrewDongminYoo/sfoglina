@@ -474,13 +474,20 @@ func _extruder_toggle_motor(pressed: bool) -> void:
 func _extruder_cut() -> bool:
 	if not _extruder.can_cut():
 		return false
+	if _extruder.hanging_length >= ExtruderModel.MIN_CUT_LENGTH:
+		var spot := _extruder_rig.find_free_spot(
+			_extruder.hanging_length, _cutting.bench, _cutting.pieces
+		)
+		if not spot.is_finite():
+			_result.text = "작업대에 다발을 놓을 자리가 부족해요. 남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
+			return false
 	var bundle := _extruder.cut()
 	_audio.play_snip()
 	_extruder_rig.sync(_extruder)
 	if bundle == null:
 		_result.text = "끝부분 자투리를 정리했어요."
 	else:
-		var node := _extruder_rig.add_bench_bundle(bundle, self)
+		var node := _extruder_rig.add_bench_bundle(bundle, self, _cutting.bench, _cutting.pieces)
 		_cutting.selected = null
 		_extruder_rig.selected_bundle = node
 		if _free_sale.delivered and _free_sale.has_next_customer():
