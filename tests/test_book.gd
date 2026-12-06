@@ -136,9 +136,17 @@ func _records_on_recognition(tree: SceneTree) -> void:
 	var scene := _scene(tree, path)
 	expect(_deliver_order(scene), "first lasagna order delivers")
 	expect(scene._book.is_recorded("lasagna"), "lasagna is recorded at the first order")
-	expect(not scene._result.text.contains("레시피북"), "the first-play copy stays as it was")
+	expect(
+		scene._result.text.begins_with("판매를 마쳤어요.\n남은 면은 다음 주문에도 쓸 수 있어요."),
+		"the first-play copy stays as it was"
+	)
+	expect(
+		scene._result.text.ends_with("\n레시피북에 라자냐가 기록되었어요."),
+		"the first lasagna delivery shows the discovery line after the sale copy"
+	)
 	scene._start_next_order()
 	expect(_deliver_order(scene), "second lasagna order delivers")
+	expect(not scene._result.text.contains("레시피북에"), "the second lasagna order records nothing new")
 	var sale := scene._free_sale
 	expect(_fill_bag(sale, 0.022) and scene._deliver(), "an unnamed pappardelle bag sells")
 	expect(scene._book.is_recorded("pappardelle"), "the recognized form is recorded")

@@ -825,14 +825,14 @@ func _deliver() -> bool:
 		return true
 	if not _sale.deliver():
 		return false
-	# The first-play orders record lasagna quietly so that their copy stays as it was.
-	_book.record("lasagna")
 	_first_play_done = _first_play_done or _second_order
-	_save_shop()
 	_audio.play_deliver()
 	_counter.trigger_celebration()
 	_result.text = "판매를 마쳤어요.\n"
 	_result.text += ("이제 자유롭게 만들고 팔 수 있어요." if _second_order else "남은 면은 다음 주문에도 쓸 수 있어요.")
+	if _book.record("lasagna"):
+		_result.text += "\n" + SaleCopy.discovery_line("lasagna")
+	_save_shop()
 	_refresh_sale()
 	return true
 
