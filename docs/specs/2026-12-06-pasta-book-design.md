@@ -102,6 +102,8 @@ The exact joined wording is the builder's call, kept short enough for the counte
 Add a "면 책" button to the free-sale panel in `scenes/play.gd`, visible in every free-sale view.
 Hide it during the first-play lasagna orders.
 Opening the book shows it over the workbench and pauses no simulation state other than what the current views already pause; closing it returns to the same view.
+Drying continues while the book is open.
+The book covers the extruder's motor button, so opening it stops the motor, as leaving the extruder view does (correction made during implementation on 2026-12-06).
 The book must fit the `900×600` safe area that the [extruder design](2026-12-05-extruder-long-pasta-design.md) keeps.
 While the book is open, bench and machine input are ignored.
 
@@ -148,6 +150,10 @@ Backup rotation, several version axes, and an in-game recovery screen are not ne
 A save that does not parse, fails validation, or has a `schema_version` newer than the game knows must not crash the game and must not be reset silently.
 Rename the file to `<path>.unreadable` (do not overwrite an earlier `.unreadable` file; add a number), start as if there were no save, and show one line at start: "저장된 기록을 읽지 못해 새로 시작해요."
 Never write over a file from a newer `schema_version`.
+
+Validation accepts every save the game writes and refuses data that breaks a type, range, or product rule.
+It is not a defense against a hand-edited save: a file that passes these rules but describes a shop the game could not reach is out of scope.
+JSON keeps about 15 significant digits, so the first load may round a profile number far below the 20% reorder tolerance; after that load, reading and writing again leaves the file unchanged.
 
 ## Customer loop change
 
