@@ -177,7 +177,10 @@ class PieceProfile:
 	var mean_thickness: float
 	var width: float
 
-	func _init(sheet: SheetModel) -> void:
+	## A null sheet leaves the defaults so that a restore can set the fields.
+	func _init(sheet: SheetModel = null) -> void:
+		if sheet == null:
+			return
 		var cells := 0
 		var thickness := 0.0
 		for index in sheet.present.size():
@@ -200,7 +203,9 @@ class BundleProfile:
 	var die: int
 	var length: float
 
-	func _init(bundle: ExtruderModel.ExtrudedBundle) -> void:
+	func _init(bundle: ExtruderModel.ExtrudedBundle = null) -> void:
+		if bundle == null:
+			return
 		die = bundle.die
 		length = bundle.length
 
@@ -228,6 +233,9 @@ class FreeSale:
 
 	enum BagKind { FIRST, ANONYMOUS, REORDER }
 
+	## Saved names of BagKind, indexed by its values.
+	const BAG_KIND_KEYS := ["first", "anonymous", "reorder"]
+
 	const BAG_PRICE := 500
 	const PRICE_PER_GRAM := 25.0
 	const DOUGH_COST := 100
@@ -252,6 +260,8 @@ class FreeSale:
 	var last_sale_price := 0
 	var packed_grams := 0.0
 	var product: NamedProduct
+	## Every registered product in registration order; product is the latest one.
+	var products: Array[NamedProduct] = []
 	var recognized_shape := ""
 	var revenue := 0
 	var _bag_can_be_named := true
@@ -296,6 +306,8 @@ class FreeSale:
 		return true
 
 	func pack_reason(sheet: SheetModel, product_name: String = "") -> String:
+		if _is_reserved(product_name):
+			return "reserved_name"
 		var reason := _sale_piece_reason(sheet)
 		if reason != "" or not _requires_named_piece(product_name):
 			return reason
@@ -308,6 +320,8 @@ class FreeSale:
 	func pack_bundle_reason(
 		bundle: ExtruderModel.ExtrudedBundle, product_name: String = ""
 	) -> String:
+		if _is_reserved(product_name):
+			return "reserved_name"
 		var reason := _sale_bundle_reason(bundle)
 		if reason != "" or not _requires_named_piece(product_name):
 			return reason
@@ -318,7 +332,7 @@ class FreeSale:
 		return _named_bundle_reason(BundleProfile.new(bundle))
 
 	func pack(sheet: SheetModel, product_name: String = "") -> bool:
-		if _sale_piece_reason(sheet) != "":
+		if _is_reserved(product_name) or _sale_piece_reason(sheet) != "":
 			return false
 		var named := _requires_named_piece(product_name)
 		if named and (not _bag_can_be_named or _bundle_reference != null):
@@ -344,7 +358,7 @@ class FreeSale:
 		return true
 
 	func pack_bundle(bundle: ExtruderModel.ExtrudedBundle, product_name: String = "") -> bool:
-		if _sale_bundle_reason(bundle) != "":
+		if _is_reserved(product_name) or _sale_bundle_reason(bundle) != "":
 			return false
 		var named := _requires_named_piece(product_name)
 		if named and (not _bag_can_be_named or _reference != null):
@@ -379,9 +393,7 @@ class FreeSale:
 		return _bag_kind == BagKind.REORDER
 
 	func has_next_customer() -> bool:
-		if extruder_owned:
-			return delivered
-		return delivered and not is_reorder()
+		return delivered
 
 	func next_customer() -> bool:
 		if not has_next_customer():
@@ -393,6 +405,11 @@ class FreeSale:
 			_pending_reorder = false
 		else:
 			_bag_kind = BagKind.FIRST
+		_start_bag()
+		return true
+
+	## Open an empty bag of the current kind; a reorder compares with the latest product.
+	func _start_bag() -> void:
 		delivered = false
 		last_delivered_named = false
 		last_sale_price = 0
@@ -402,12 +419,12 @@ class FreeSale:
 		_bag_can_be_named = true
 		_reference = product.reference if is_reorder() and product != null else null
 		_bundle_reference = product.bundle_reference if is_reorder() and product != null else null
-		return true
 
 	func can_deliver(product_name: String = "") -> bool:
 		# Cell thickness is stored with single precision.
 		return (
 			not delivered
+			and not _is_reserved(product_name)
 			and packed_grams >= MINIMUM_GRAMS - 0.00001
 			and (not _requires_named_piece(product_name) or _bag_can_be_named)
 		)
@@ -419,11 +436,143 @@ class FreeSale:
 		last_delivered_named = not name.is_empty()
 		if last_delivered_named:
 			product = NamedProduct.new(name, _reference, _bundle_reference)
+			products.append(product)
 			_pending_reorder = true
 		delivered = true
 		last_sale_price = maxi(BAG_PRICE, current_bag_price())
 		revenue += last_sale_price
 		return true
+
+	## The ledger, the products, and the customer cycle; the open bag's contents are not saved.
+	func to_save() -> Dictionary:
+		var saved_products := []
+		for item in products:
+			var entry := {"name": item.name}
+			if item.is_extruded():
+				entry["bundle"] = {
+					"die": item.bundle_reference.die, "length": item.bundle_reference.length
+				}
+			else:
+				var ref := item.reference
+				entry["piece"] = {
+					"area": ref.area,
+					"coverage": ref.coverage,
+					"length": ref.length,
+					"mean_thickness": ref.mean_thickness,
+					"width": ref.width,
+				}
+			saved_products.append(entry)
+		return {
+			"bag_kind": BAG_KIND_KEYS[_bag_kind],
+			"delivered": delivered,
+			"expenses": expenses,
+			"extruder_cost": extruder_cost,
+			"extruder_owned": extruder_owned,
+			"pending_reorder": _pending_reorder,
+			"products": saved_products,
+			"revenue": revenue,
+		}
+
+	## Restore saved values with an empty bag; a delivered bag moves on to the next customer.
+	## Invalid data changes nothing. This accepts what to_save() writes and refuses data that
+	## breaks a type, range, or product rule; it is not a check against a hand-edited save.
+	func restore(data: Dictionary) -> bool:
+		var money := []
+		for key in ["revenue", "expenses", "extruder_cost"]:
+			# The ledger only adds sales and costs, so a negative amount is never valid.
+			if not _is_whole(data.get(key)) or data[key] < 0:
+				return false
+			money.append(int(data[key]))
+		for key in ["extruder_owned", "delivered", "pending_reorder"]:
+			if not data.get(key) is bool:
+				return false
+		var kind: Variant = data.get("bag_kind")
+		var saved_products: Variant = data.get("products")
+		if not (kind is String and BAG_KIND_KEYS.has(kind) and saved_products is Array):
+			return false
+		var restored: Array[NamedProduct] = []
+		for entry: Variant in saved_products:
+			var item := _restore_product(entry)
+			if item == null:
+				return false
+			restored.append(item)
+		var restored_kind: BagKind = BAG_KIND_KEYS.find(kind)
+		# Only an owned extruder makes bundles, so a bundle product without it is not a real save.
+		var unowned_bundle: bool = (
+			not data["extruder_owned"]
+			and restored.any(func(p: NamedProduct): return p.is_extruded())
+		)
+		var orphan_reorder: bool = (
+			restored.is_empty() and (restored_kind == BagKind.REORDER or data["pending_reorder"])
+		)
+		if unowned_bundle or orphan_reorder:
+			return false
+		revenue = money[0]
+		expenses = money[1]
+		extruder_cost = money[2]
+		extruder_owned = data["extruder_owned"]
+		products = restored
+		product = null if restored.is_empty() else restored.back()
+		_bag_kind = restored_kind
+		_pending_reorder = data["pending_reorder"]
+		_start_bag()
+		if data["delivered"]:
+			delivered = true
+			next_customer()
+		return true
+
+	static func _restore_product(entry: Variant) -> NamedProduct:
+		if not entry is Dictionary:
+			return null
+		var saved_name: Variant = entry.get("name")
+		if not saved_name is String or normalized_name(saved_name).is_empty():
+			return null
+		if PastaBook.is_reserved_name(saved_name):
+			return null
+		var piece: Variant = entry.get("piece")
+		var bundle: Variant = entry.get("bundle")
+		if piece is Dictionary and bundle == null:
+			var profile := PieceProfile.new()
+			for key in ["area", "coverage", "length", "mean_thickness", "width"]:
+				var value: Variant = piece.get(key)
+				if not ((value is float or value is int) and is_finite(value) and value > 0.0):
+					return null
+				profile.set(key, float(value))
+			if profile.coverage > 1.0:
+				return null
+			return NamedProduct.new(saved_name, profile)
+		if bundle is Dictionary and piece == null:
+			var die: Variant = bundle.get("die")
+			var length: Variant = bundle.get("length")
+			if not (
+				_is_whole(die)
+				and ExtruderModel.Die.values().has(int(die))
+				and (length is float or length is int)
+				and is_finite(length)
+				and length > 0.0
+			):
+				return null
+			var reference := BundleProfile.new()
+			reference.die = int(die)
+			reference.length = float(length)
+			return NamedProduct.new(saved_name, null, reference)
+		return null
+
+	## JSON reads numbers as floats, and a float above 2^53 is not one exact whole number.
+	## The bound also keeps int() inside the int range.
+	static func _is_whole(value: Variant) -> bool:
+		if value is int:
+			return true
+		return (
+			value is float
+			and is_finite(value)
+			and value == floorf(value)
+			and absf(value) <= 9007199254740992.0
+		)
+
+	## Only a first bag takes a typed name, so a reorder bag is never refused for one.
+	func _is_reserved(product_name: String) -> bool:
+		return is_first_bag() and PastaBook.is_reserved_name(product_name)
 
 	func _requires_named_piece(product_name: String) -> bool:
 		return is_reorder() or (is_first_bag() and not normalized_name(product_name).is_empty())

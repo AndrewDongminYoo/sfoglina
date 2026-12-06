@@ -2,6 +2,8 @@ extends RefCounted
 
 ## Selects matching sheets or extruded bundles for one-click batch packing in free sale.
 
+const PackFlight := preload("res://presentation/pack_flight.gd")
+
 
 static func candidates(
 	free_sale: SaleModel.FreeSale,
@@ -112,3 +114,39 @@ static func _unselected(
 		elif SaleModel.FreeSale.matches_bundle_profile(data, seed_bundle):
 			result.append(node)
 	return result
+
+
+## Pack one candidate and start its flight; a refused item stays where it was.
+static func pack_item(
+	owner: Node3D,
+	flights: PackFlight,
+	free_sale: SaleModel.FreeSale,
+	cutting: CuttingPlace,
+	extruder_rig: ExtruderRig,
+	item: Node3D,
+	product_name: String,
+	delay: int
+) -> bool:
+	if item is SheetMesh:
+		var piece := item as SheetMesh
+		if free_sale.pack_reason(piece.sheet, product_name) != "" or not cutting.take_piece(piece):
+			return false
+		if not free_sale.pack(piece.sheet, product_name):
+			cutting.add_child(piece)
+			cutting.pieces.append(piece)
+			return false
+		flights.start(owner, piece, delay)
+		return true
+	var data := extruder_rig.bundle_data(item)
+	if (
+		data == null
+		or free_sale.pack_bundle_reason(data, product_name) != ""
+		or not extruder_rig.take_bundle(item)
+	):
+		return false
+	if not free_sale.pack_bundle(data, product_name):
+		owner.add_child(item)
+		extruder_rig.bundles.append(item)
+		return false
+	flights.start(owner, item, delay)
+	return true

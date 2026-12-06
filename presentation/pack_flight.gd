@@ -113,3 +113,33 @@ static func configure_outline(outline: MeshInstance3D) -> void:
 	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	outline.material_override = ink
 	outline.hide()
+
+
+## Frame a selected sheet with the outline and lay the ruler left of every piece.
+static func place_on_piece(
+	outline: MeshInstance3D, measure: Node3D, piece: SheetMesh, pieces: Array[SheetMesh]
+) -> void:
+	var frame := piece.global_transform.orthonormalized()
+	var bounds := SaleModel.footprint(piece.sheet)
+	var cell := Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
+	var size := Vector2(bounds.size) * cell
+	var center := (
+		(Vector2(bounds.position) + Vector2(bounds.size) * 0.5) * cell
+		- Vector2(piece.sheet.width(), piece.sheet.length()) * 0.5
+	)
+	outline.transform = frame
+	outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
+	outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
+	var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
+	measure.transform = frame
+	measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
+	var left := INF
+	for other in pieces:
+		left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
+	measure.position.x = left - 0.02
+
+
+static func place_on_bundle(outline: MeshInstance3D, node: Node3D, length: float) -> void:
+	outline.transform = node.global_transform.orthonormalized()
+	outline.scale = Vector3(ExtruderRig.BUNDLE_HIT_WIDTH + 0.004, 1.0, length + 0.004)
+	outline.position = node.global_position + Vector3(0.0, 0.004, 0.0)

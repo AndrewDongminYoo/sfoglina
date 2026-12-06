@@ -14,6 +14,7 @@ const REASONS := {
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
 	"piece_area": "5 cm² 이상인 조각을 담아 주세요.",
 	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
+	"reserved_name": "면 책에 있는 이름이에요. 다른 이름을 붙여 주세요.",
 	"size": "19~24 × 5.5~8 cm 정도의 면이 필요해요.",
 	"tangled": "바닥에 닿아 엉킨 면이에요. 깔끔하게 끊은 다발을 골라 주세요.",
 	"thickness": "두께가 1 mm보다 얇아야 해요.",
@@ -79,11 +80,37 @@ static func free_request(free_sale: SaleModel.FreeSale) -> String:
 		)
 	if sold:
 		if free_sale.last_delivered_named and free_sale.product != null:
-			return "‘%s’? 처음 듣는 이름인데, 맛있겠네요." % free_sale.product.name
+			var reaction := "‘%s’? 처음 듣는 이름인데, 맛있겠네요." % free_sale.product.name
+			if PastaBook.NAMES.has(free_sale.recognized_shape):
+				reaction += " %s군요?" % PastaBook.NAMES[free_sale.recognized_shape]
+			return reaction
 		if SHAPE_REACTIONS.has(free_sale.recognized_shape):
 			return SHAPE_REACTIONS[free_sale.recognized_shape]
 		return "고마워요! 집에서 맛있게 먹어 볼게요."
 	return "자유 판매"
+
+
+## The counter text: the request, the bag weight, and the accounts.
+static func free_order(free_sale: SaleModel.FreeSale) -> String:
+	var minimum := SaleModel.FreeSale.MINIMUM_GRAMS
+	var grams := free_sale.packed_grams
+	if not free_sale.delivered and not free_sale.can_deliver():
+		grams = minf(grams, minimum - 0.1)
+	return (
+		"%s\n봉투 %.1f / %.0f g\n보유 %d (판매 수입 %d · 재료비 %d)"
+		% [
+			free_request(free_sale),
+			grams,
+			minimum,
+			free_sale.balance(),
+			free_sale.revenue,
+			free_sale.expenses
+		]
+	)
+
+
+static func discovery_line(form: String) -> String:
+	return "면 책에 %s가 기록되었어요." % PastaBook.NAMES[form]
 
 
 static func outline_label(coverage: float) -> String:
