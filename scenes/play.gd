@@ -18,6 +18,7 @@ var _book_button := Button.new()
 var _book_panel := PastaBookPanel.new()
 var _first_play_done := false
 var _shop_save: ShopSave
+var _save_notice := SaveNotice.new()
 var _start_line := ""
 var _sale := SaleModel.new()
 var _free_sale := SaleModel.FreeSale.new()
@@ -201,6 +202,7 @@ func _build_panel() -> void:
 	_next_order_button.pressed.connect(_start_next_order)
 	order_panel.add_child(_next_order_button)
 	_customer.add_child(_counter)
+	layer.add_child(_save_notice)
 	_book_panel.closed.connect(_refresh_sale)
 	layer.add_child(_book_panel)
 	if not save_path.is_empty():
@@ -208,6 +210,7 @@ func _build_panel() -> void:
 		var loaded := _shop_save.read_into(_book, _free_sale)
 		_first_play_done = loaded.status == "ok" and loaded.first_play_done
 		_start_line = ShopSave.UNREADABLE_LINE if loaded.status == "unreadable" else ""
+		_save_notice.refresh(_shop_save)
 
 
 func _build_view_bar(parent: VBoxContainer) -> void:
@@ -282,6 +285,7 @@ func _reset() -> void:
 func _save_shop() -> void:
 	if _shop_save != null:
 		_shop_save.write(_first_play_done, _book, _free_sale)
+		_save_notice.refresh(_shop_save)
 
 
 func _open_book() -> void:
@@ -937,11 +941,7 @@ func _refresh_sale() -> void:
 		_counter.portrait_index = 1 if _second_order else 0
 		_counter.packed = _sale.bag != null
 		_counter.sold = _sale.sales != 0
-		_order.text = (
-			"고마워요! 집에서 맛있게 구워 먹을게요."
-			if _sale.sales != 0
-			else "라자냐 한 봉투 주세요.\n19~24 × 5.5~8 cm, 1 mm보다 얇게요."
-		)
+		_order.text = SaleCopy.first_order(_sale.sales != 0)
 	_counter.sealed = _counter.sold or not _deliver_button.disabled
 	_counter.queue_redraw()
 
