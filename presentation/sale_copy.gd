@@ -14,7 +14,7 @@ const REASONS := {
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
 	"piece_area": "5 cm² 이상인 조각을 담아 주세요.",
 	"rectangle": "모서리를 정리해 직사각형으로 만들어 주세요.",
-	"reserved_name": "면 책에 있는 이름이에요. 다른 이름을 붙여 주세요.",
+	"reserved_name": "레시피북에 있는 이름이에요. 다른 이름을 붙여 주세요.",
 	"size": "19~24 × 5.5~8 cm 정도의 면이 필요해요.",
 	"tangled": "바닥에 닿아 엉킨 면이에요. 깔끔하게 끊은 다발을 골라 주세요.",
 	"thickness": "두께가 1 mm보다 얇아야 해요.",
@@ -110,7 +110,7 @@ static func free_order(free_sale: SaleModel.FreeSale) -> String:
 
 
 static func discovery_line(form: String) -> String:
-	return "면 책에 %s가 기록되었어요." % PastaBook.NAMES[form]
+	return "레시피북에 %s가 기록되었어요." % PastaBook.NAMES[form]
 
 
 static func outline_label(coverage: float) -> String:

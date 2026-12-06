@@ -132,7 +132,7 @@ func _build_panel() -> void:
 			_buy_extruder,
 		],
 		[_view_button, "FreeBenchView", "", _toggle_free_view],
-		[_book_button, "PastaBook", "면 책", _open_book],
+		[_book_button, "PastaBook", "레시피북", _open_book],
 	]:
 		var btn: Button = entry[0]
 		btn.name = entry[1]
