@@ -14,6 +14,14 @@ func run(_tree: SceneTree) -> void:
 	_failed_write_keeps_save()
 	_invalid_write_keeps_save()
 	_damaged_file()
+	_unmovable_damaged_file()
+	_failed_write_after_retry_keeps_guard()
+	_write_after_failed_retry_succeeds()
+	_failed_open_is_not_empty_text()
+	_unopenable_file_is_judged_later()
+	_restored_save_is_not_moved_aside()
+	_primary_save_after_blocked_backup_is_kept()
+	_save_put_back_during_write_is_kept()
 	_newer_schema_is_kept()
 	_bad_types()
 
@@ -263,8 +271,12 @@ func _failed_write_keeps_save() -> void:
 	expect(DirAccess.make_dir_absolute(path + ".tmp") == OK, "fixture blocks the temporary file")
 	sale.revenue = 90
 	expect(not store.write(true, PastaBook.new(), sale), "the blocked write fails")
+	expect(store.saving_off, "a failed write turns saving off")
 	expect(FileAccess.get_file_as_string(path) == before, "the previous primary file stays")
 	DirAccess.remove_absolute(path + ".tmp")
+	expect(
+		store.write(true, PastaBook.new(), sale) and not store.saving_off, "the next write works"
+	)
 	_remove(path)
 
 
@@ -309,6 +321,223 @@ func _damaged_file() -> void:
 		"a second damaged file does not overwrite the first"
 	)
 	_remove(path)
+
+
+## A damaged file that cannot be moved aside blocks writes until a later retry moves it.
+func _unmovable_damaged_file() -> void:
+	var path := _path("unmovable")
+	_write_text(path, "{not json")
+	# A directory at the first aside name makes the move fail.
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var store := ShopSave.new(path)
+	var sale := SaleModel.FreeSale.new()
+	var result := store.read_into(PastaBook.new(), sale)
+	expect(result.status == "unreadable" and store.saving_off, "saving is off after the read")
+	expect(not store.write(true, PastaBook.new(), sale), "a write while blocked fails")
+	expect(store.saving_off, "saving stays off")
+	expect(
+		FileAccess.get_file_as_string(path) == "{not json", "the damaged file is not overwritten"
+	)
+	DirAccess.remove_absolute(path + ".unreadable")
+	sale.revenue = 30
+	expect(store.write(true, PastaBook.new(), sale), "the write after the cause is gone succeeds")
+	expect(not store.saving_off, "saving is on again")
+	expect(
+		FileAccess.get_file_as_string(path + ".unreadable") == "{not json",
+		"the retry moved the damaged file aside"
+	)
+	var loaded := SaleModel.FreeSale.new()
+	expect(
+		(
+			ShopSave.new(path).read_into(PastaBook.new(), loaded).status == "ok"
+			and loaded.revenue == 30
+		),
+		"the new save is in place"
+	)
+	_remove(path)
+
+
+## A retry that moves the damaged file aside but then fails to write keeps the guard, so a
+## save put back at the path before the next write is not overwritten.
+func _failed_write_after_retry_keeps_guard() -> void:
+	var newer := SaleModel.FreeSale.new()
+	newer.revenue = 700
+	var newer_text := JSON.stringify(
+		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+	)
+	var path := _path("retry_fails")
+	_write_text(path, "{not json")
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var store := ShopSave.new(path)
+	var sale := SaleModel.FreeSale.new()
+	store.read_into(PastaBook.new(), sale)
+	DirAccess.remove_absolute(path + ".unreadable")
+	expect(DirAccess.make_dir_absolute(path + ".tmp") == OK, "fixture blocks the temporary file")
+	expect(not store.write(true, PastaBook.new(), sale), "the write after the move fails")
+	expect(
+		FileAccess.get_file_as_string(path + ".unreadable") == "{not json",
+		"the retry moved the damaged file aside"
+	)
+	expect(store.saving_off, "saving stays off")
+	DirAccess.remove_absolute(path + ".tmp")
+	_write_text(path, newer_text)
+	expect(not store.write(true, PastaBook.new(), sale), "the write does not replace it")
+	expect(store.saving_off, "saving stays off")
+	expect(FileAccess.get_file_as_string(path) == newer_text, "the newer save stays")
+	expect(not FileAccess.file_exists(path + ".bak"), "no copy of the newer save is made")
+	_remove(path)
+
+
+## A retry that moves the damaged file aside but then fails to write lets a later write go on
+## when nothing was put back at the path.
+func _write_after_failed_retry_succeeds() -> void:
+	var path := _path("retry_recovers")
+	_write_text(path, "{not json")
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var store := ShopSave.new(path)
+	var sale := SaleModel.FreeSale.new()
+	store.read_into(PastaBook.new(), sale)
+	DirAccess.remove_absolute(path + ".unreadable")
+	expect(DirAccess.make_dir_absolute(path + ".tmp") == OK, "fixture blocks the temporary file")
+	expect(not store.write(true, PastaBook.new(), sale), "the write after the move fails")
+	expect(not FileAccess.file_exists(path), "the damaged file is gone from the path")
+	DirAccess.remove_absolute(path + ".tmp")
+	sale.revenue = 40
+	expect(store.write(true, PastaBook.new(), sale), "the next write succeeds")
+	expect(not store.saving_off, "saving is on again")
+	var loaded := SaleModel.FreeSale.new()
+	expect(
+		(
+			ShopSave.new(path).read_into(PastaBook.new(), loaded).status == "ok"
+			and loaded.revenue == 40
+		),
+		"the new save is in place"
+	)
+	_remove(path)
+
+
+## A failed open is told from an empty file, although Godot returns "" for both.
+func _failed_open_is_not_empty_text() -> void:
+	var path := _path("open")
+	var store := ShopSave.new(path)
+	expect(not store._read_file(path) is String, "a file that cannot be opened gives no text")
+	_write_text(path, "")
+	var empty: Variant = store._read_file(path)
+	expect(empty is String and empty == "", "an empty file gives empty text")
+	_remove(path)
+
+
+## A file that cannot be opened or moved at the read is judged when it can be opened again: a
+## damaged file is then moved aside and the write succeeds, and a usable save is kept.
+func _unopenable_file_is_judged_later() -> void:
+	var good := SaleModel.FreeSale.new()
+	good.revenue = 70
+	for usable: bool in [false, true]:
+		var path := _path("unopenable")
+		var expected := "{not json"
+		if usable:
+			expect(ShopSave.new(path).write(true, PastaBook.new(), good), "fixture saves")
+			expected = FileAccess.get_file_as_string(path)
+		else:
+			_write_text(path, expected)
+		expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+		var store := UnopenableSave.new(path)
+		var sale := SaleModel.FreeSale.new()
+		var result := store.read_into(PastaBook.new(), sale)
+		expect(result.status == "unreadable" and store.saving_off, "saving is off after the read")
+		expect(not store.write(true, PastaBook.new(), sale), "a write while it cannot open fails")
+		expect(FileAccess.get_file_as_string(path) == expected, "the file is not overwritten")
+		store.closed = false
+		DirAccess.remove_absolute(path + ".unreadable")
+		sale.revenue = 40
+		if usable:
+			expect(not store.write(true, PastaBook.new(), sale), "the usable save is not replaced")
+			expect(store.saving_off, "saving stays off")
+			expect(FileAccess.get_file_as_string(path) == expected, "the usable save stays")
+			expect(not FileAccess.file_exists(path + ".unreadable"), "nothing was moved aside")
+		else:
+			expect(
+				store.write(true, PastaBook.new(), sale), "the write after access returns succeeds"
+			)
+			expect(not store.saving_off, "saving is on again")
+			expect(
+				FileAccess.get_file_as_string(path + ".unreadable") == expected,
+				"the retry moved the damaged file aside"
+			)
+		_remove(path)
+
+
+## A good save or a newer-schema save put back at the blocked path is neither moved aside
+## nor overwritten.
+func _restored_save_is_not_moved_aside() -> void:
+	var newer := SaleModel.FreeSale.new()
+	newer.revenue = 700
+	var newer_text := JSON.stringify(
+		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+	)
+	for restored_text: String in ["", newer_text]:
+		var path := _path("restored")
+		_write_text(path, "{not json")
+		expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+		var store := ShopSave.new(path)
+		var sale := SaleModel.FreeSale.new()
+		store.read_into(PastaBook.new(), sale)
+		expect(store.saving_off, "saving is off after the read")
+		var expected := restored_text
+		if restored_text.is_empty():
+			var good := SaleModel.FreeSale.new()
+			good.revenue = 70
+			expect(ShopSave.new(path).write(true, PastaBook.new(), good), "fixture restores a save")
+			expected = FileAccess.get_file_as_string(path)
+		else:
+			_write_text(path, restored_text)
+		# With the block gone, a move would now succeed, so only the content check stops it.
+		DirAccess.remove_absolute(path + ".unreadable")
+		sale.revenue = 40
+		expect(not store.write(true, PastaBook.new(), sale), "the write does not replace it")
+		expect(store.saving_off, "saving stays off")
+		expect(FileAccess.get_file_as_string(path) == expected, "the restored save stays")
+		expect(not FileAccess.file_exists(path + ".unreadable"), "nothing was moved aside")
+		_remove(path)
+
+
+## When the blocked file is the copy at .bak, a save put back at the primary path is kept.
+func _primary_save_after_blocked_backup_is_kept() -> void:
+	var newer := SaleModel.FreeSale.new()
+	newer.revenue = 700
+	var newer_text := JSON.stringify(
+		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+	)
+	for primary_text: String in ["", newer_text]:
+		var path := _path("primary_after_backup")
+		_write_text(path + ".bak", "{not json")
+		# A directory at the primary path makes the recovery of the copy fail, so the read
+		# uses the copy where it is. A directory at the aside name makes its move fail.
+		expect(DirAccess.make_dir_absolute(path) == OK, "fixture blocks the recovery")
+		expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+		var store := ShopSave.new(path)
+		var sale := SaleModel.FreeSale.new()
+		store.read_into(PastaBook.new(), sale)
+		expect(store.saving_off, "saving is off after the read")
+		DirAccess.remove_absolute(path)
+		DirAccess.remove_absolute(path + ".unreadable")
+		var expected := primary_text
+		if primary_text.is_empty():
+			var good := SaleModel.FreeSale.new()
+			good.revenue = 70
+			expect(ShopSave.new(path).write(true, PastaBook.new(), good), "fixture saves")
+			expected = FileAccess.get_file_as_string(path)
+		else:
+			_write_text(path, primary_text)
+		sale.revenue = 40
+		expect(not store.write(true, PastaBook.new(), sale), "the write does not replace it")
+		expect(store.saving_off, "saving stays off")
+		expect(FileAccess.get_file_as_string(path) == expected, "the primary save stays")
+		expect(
+			FileAccess.get_file_as_string(path + ".bak") == "{not json", "the copy is not deleted"
+		)
+		expect(not FileAccess.file_exists(path + ".unreadable"), "nothing was moved aside")
+		_remove(path)
 
 
 func _newer_schema_is_kept() -> void:
@@ -398,3 +627,62 @@ func _bad_types() -> void:
 	odd["products"] = [{"name": "x", "piece": piece}]
 	expect(sale.restore(odd), "a positive profile restores")
 	_remove(path)
+
+
+## A save put at the primary path after the retry moved the damaged file aside, and before
+## the new file replaces it, is not overwritten.
+func _save_put_back_during_write_is_kept() -> void:
+	var newer := SaleModel.FreeSale.new()
+	newer.revenue = 700
+	var newer_text := JSON.stringify(
+		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+	)
+	var path := _path("racing")
+	_write_text(path, "{not json")
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var store := RacingSave.new(path)
+	var sale := SaleModel.FreeSale.new()
+	store.read_into(PastaBook.new(), sale)
+	expect(store.saving_off, "saving is off after the read")
+	DirAccess.remove_absolute(path + ".unreadable")
+	store.put_back = newer_text
+	sale.revenue = 40
+	expect(not store.write(true, PastaBook.new(), sale), "the write does not replace it")
+	expect(store.saving_off, "saving stays off")
+	expect(
+		FileAccess.get_file_as_string(path + ".unreadable") == "{not json",
+		"the retry moved the damaged file aside"
+	)
+	expect(FileAccess.get_file_as_string(path) == newer_text, "the newer save stays")
+	expect(not FileAccess.file_exists(path + ".bak"), "no copy of the newer save is made")
+	expect(not FileAccess.file_exists(path + ".tmp"), "the temporary file is removed")
+	_remove(path)
+
+
+## Puts a save at the primary path right after the retry moves the damaged file aside, as
+## another game instance or a sync tool could.
+class RacingSave:
+	extends ShopSave
+
+	var put_back := ""
+
+	func _unblock() -> bool:
+		var unblocked := super._unblock()
+		if unblocked and not put_back.is_empty():
+			var file := FileAccess.open(path, FileAccess.WRITE)
+			file.store_string(put_back)
+			file.close()
+		return unblocked
+
+
+## Fails to open the save while closed is true, as a file without read permission does. Godot
+## returns "" for such a read.
+class UnopenableSave:
+	extends ShopSave
+
+	var closed := true
+
+	func _read_file(source: String) -> Variant:
+		if closed:
+			return null
+		return super._read_file(source)

@@ -200,3 +200,11 @@ The approved look replaces the single page with a faded picture:
 - The illustrations were generated in one hand-drawn vintage cookbook style so the five forms match; each is about 150 px, so the right page shows it at about half the page width.
 - Colors, sampled from the book art: page `#F9D69C`, ink `#4A2A14`, faded ink `#8A6A4A`, leather `#60270D`, gold `#C8923A`, seal and ribbon `#7B0E0B`.
 - Typeface: Nanum Myeongjo Regular and Bold (SIL Open Font License), bundled in `assets/fonts/` with `OFL.txt`. Noto Serif KR was not used because the variable font is about 24 MB.
+
+## 2026-12-07 correction: save failure notice and retry
+
+This replaces "A save failure must not stop play; log it with `push_warning` and keep the in-memory state" with a visible notice ([issue #36](https://github.com/AndrewDongminYoo/sfoglina/issues/36)):
+
+- While the latest save attempt failed, for any reason, the screen shows "기록을 저장하지 못하고 있어요. 지금 게임을 끄면 이번 진행이 사라질 수 있어요." It stays until a later save succeeds. Play continues.
+- When an unreadable file could not be moved aside, each later save first tries the move again. If the move succeeds, the save proceeds; if not, the file is still not overwritten.
+- Out of scope: another program changing the save file while the game runs, such as a second game instance, a sync tool, or a hand-restored file. `ShopSave` refuses to move or overwrite a file at the save path that this session did not load, but it does not try to coordinate with other writers; there is no file lock and Godot has no atomic no-overwrite rename.

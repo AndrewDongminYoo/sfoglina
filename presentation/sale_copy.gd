@@ -56,6 +56,10 @@ static func refusal(reason: String, is_reorder: bool) -> String:
 	return ""
 
 
+static func first_order(sold: bool) -> String:
+	return "고마워요! 집에서 맛있게 구워 먹을게요." if sold else "라자냐 한 봉투 주세요.\n19~24 × 5.5~8 cm, 1 mm보다 얇게요."
+
+
 static func free_request(free_sale: SaleModel.FreeSale) -> String:
 	var sold := free_sale.delivered
 	if free_sale.is_reorder():

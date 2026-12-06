@@ -7,8 +7,14 @@ const SCHEMA_VERSION := 1
 const UNREADABLE_LINE := "저장된 기록을 읽지 못해 새로 시작해요."
 
 var path: String
-## Set when an unreadable file could not be moved aside, so it is never overwritten.
-var _write_blocked := false
+## True while the latest save attempt failed, or an unreadable file could not be moved aside.
+var saving_off := false
+## The unreadable file that could not be moved aside. Writes wait until it is moved.
+var _blocked_source := ""
+## The text of the blocked file when the move failed.
+var _blocked_text := ""
+## False when the blocked file could not be opened, so its content was never judged.
+var _blocked_text_known := true
 
 
 func _init(save_path: String) -> void:
@@ -31,8 +37,12 @@ func write(first_play_done: bool, book: PastaBook, sale: SaleModel.FreeSale) -> 
 			true
 		)
 	)
-	if _write_blocked:
-		push_warning("Not writing %s: an unreadable save is still there" % path)
+	saving_off = not _write(text)
+	return not saving_off
+
+
+func _write(text: String) -> bool:
+	if not _unblock():
 		return false
 	var temporary := path + ".tmp"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
@@ -46,6 +56,18 @@ func write(first_play_done: bool, book: PastaBook, sale: SaleModel.FreeSale) -> 
 	var written := FileAccess.get_file_as_string(temporary)
 	if written != text or _parse(written).is_empty():
 		push_warning("Cannot read back %s" % temporary)
+		DirAccess.remove_absolute(temporary)
+		return false
+	return _replace(temporary)
+
+
+## Put the checked temporary file at the primary path.
+func _replace(temporary: String) -> bool:
+	# While the guard is on, _unblock() left no file at the primary path. A file there now was put
+	# there during this write, by another game instance or a sync tool, and this session did not
+	# load it, so it is not replaced.
+	if not _blocked_source.is_empty() and FileAccess.file_exists(path):
+		push_warning("Not writing %s: a save this session did not load is there" % path)
 		DirAccess.remove_absolute(temporary)
 		return false
 	# A copy of the old save stays at .bak until the new file is in place. The primary file
@@ -65,6 +87,52 @@ func write(first_play_done: bool, book: PastaBook, sale: SaleModel.FreeSale) -> 
 		return false
 	if had_save:
 		DirAccess.remove_absolute(backup)
+	# The guard stays until a new save is in place, so a file put at the path after the move
+	# and before a successful write is still checked.
+	_blocked_source = ""
+	_blocked_text = ""
+	_blocked_text_known = true
+	return true
+
+
+## True when no unreadable file blocks the write, after a retry to move it aside. A moved file
+## keeps the guard until _write() puts a new save in place.
+func _unblock() -> bool:
+	if _blocked_source.is_empty():
+		return true
+	# When the read found only the copy at .bak, the primary file was missing. A file that is
+	# at the primary path now was not loaded by this session. It can be a usable save or a save
+	# from a newer schema_version, so it is neither moved nor overwritten.
+	if _blocked_source != path and FileAccess.file_exists(path):
+		push_warning("Not writing %s: a save this session did not load is there" % path)
+		return false
+	# The blocked file can be replaced while the game runs. Only the file that this session
+	# found unreadable is moved aside. Any other file put there, such as a usable save or a
+	# save from a newer schema_version, was not loaded by this session, so it is neither
+	# moved nor overwritten.
+	if not _blocked_file_unchanged():
+		return false
+	if not _keep_unreadable(_blocked_source, _blocked_text):
+		push_warning("Not writing %s: an unreadable save is still there" % path)
+		return false
+	return true
+
+
+## True when the blocked file is gone or still holds the content judged unreadable.
+func _blocked_file_unchanged() -> bool:
+	if not FileAccess.file_exists(_blocked_source):
+		return true
+	var current: Variant = _read_file(_blocked_source)
+	if not current is String:
+		push_warning("Not writing %s: the blocked save still cannot be opened" % path)
+		return false
+	# A file that could not be opened at the read is judged now, as read_into() would.
+	if not _blocked_text_known and _loadable(current).is_empty():
+		_blocked_text = current
+		_blocked_text_known = true
+	if not _blocked_text_known or current != _blocked_text:
+		push_warning("Not writing %s: a save this session did not load is there" % path)
+		return false
 	return true
 
 
@@ -81,17 +149,37 @@ func read_into(book: PastaBook, sale: SaleModel.FreeSale) -> Dictionary:
 			source = backup
 	if not FileAccess.file_exists(source):
 		return {"status": "none", "first_play_done": false}
-	var parsed := _parse(FileAccess.get_file_as_string(source))
-	if parsed.is_empty():
-		_keep_unreadable(source)
+	var text: Variant = _read_file(source)
+	if not text is String:
+		# The content is not known, so a failed move leaves it to _unblock() to judge later.
+		_keep_unreadable(source, "", false)
 		return {"status": "unreadable", "first_play_done": false}
-	# The copies passed _parse(); one that does not restore again is not used.
-	if not SaleModel.FreeSale.new().restore(parsed.sale.to_save()):
-		_keep_unreadable(source)
+	var parsed := _loadable(text)
+	if parsed.is_empty():
+		_keep_unreadable(source, text)
 		return {"status": "unreadable", "first_play_done": false}
 	sale.restore(parsed.sale.to_save())
 	book.restore(parsed.book.recorded_forms())
 	return {"status": "ok", "first_play_done": parsed.first_play_done}
+
+
+## The file's text, or null when it cannot be opened. FileAccess.get_file_as_string() returns
+## "" for a failed open, the same as for an empty file.
+func _read_file(source: String) -> Variant:
+	var file := FileAccess.open(source, FileAccess.READ)
+	if file == null:
+		push_warning("Cannot open %s: %s" % [source, error_string(FileAccess.get_open_error())])
+		return null
+	return file.get_as_text()
+
+
+## The parsed save when read_into() would load the text, or an empty Dictionary.
+static func _loadable(text: String) -> Dictionary:
+	var parsed := _parse(text)
+	# The copies passed _parse(); one that does not restore again is not used.
+	if parsed.is_empty() or not SaleModel.FreeSale.new().restore(parsed.sale.to_save()):
+		return {}
+	return parsed
 
 
 ## The restored book, sale, and flag, or an empty Dictionary when the text is not a valid save.
@@ -118,8 +206,12 @@ static func _parse(text: String) -> Dictionary:
 	}
 
 
-## Move the file aside without overwriting an earlier unreadable file.
-func _keep_unreadable(source: String) -> void:
+## Move the file aside without overwriting an earlier unreadable file. A file that is gone
+## needs no move. text is the content that was judged unreadable; a failed move keeps it, so
+## _unblock() later moves only that file. text_known is false when the file could not be opened.
+func _keep_unreadable(source: String, text: String, text_known := true) -> bool:
+	if not FileAccess.file_exists(source):
+		return true
 	var target := path + ".unreadable"
 	var number := 0
 	while FileAccess.file_exists(target):
@@ -127,5 +219,10 @@ func _keep_unreadable(source: String) -> void:
 		target = "%s.unreadable.%d" % [path, number]
 	var renamed := DirAccess.rename_absolute(source, target)
 	if renamed != OK:
-		_write_blocked = true
+		_blocked_source = source
+		_blocked_text = text
+		_blocked_text_known = text_known
+		saving_off = true
 		push_warning("Cannot move %s to %s: %s" % [source, target, error_string(renamed)])
+		return false
+	return true

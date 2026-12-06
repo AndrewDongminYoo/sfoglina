@@ -12,6 +12,7 @@ func run(tree: SceneTree) -> void:
 	await _records_on_recognition(tree)
 	await _restart_in_free_sale(tree)
 	await _unreadable_save_line(tree)
+	await _blocked_save_notice(tree)
 	await _book_blocks_bench_input(tree)
 	await _book_stops_extruder_motor(tree)
 	await _book_fits(tree)
@@ -254,6 +255,50 @@ func _unreadable_save_line(tree: SceneTree) -> void:
 	expect(FileAccess.file_exists(path + ".unreadable"), "the damaged save is kept aside")
 	await _close(scene, tree)
 	_remove(path)
+
+
+## An unreadable save that cannot be moved aside shows the notice until a save works again.
+func _blocked_save_notice(tree: SceneTree) -> void:
+	tree.root.size = Vector2i(900, 600)
+	var path := _path("blocked")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string("{damaged")
+	file.close()
+	# A directory at the first aside name makes the move fail.
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var scene := _scene(tree, path)
+	await tree.process_frame
+	expect(scene._save_notice.visible, "the notice shows when the game starts")
+	expect(scene._save_notice.text == SaveNotice.TEXT, "the notice says saving is off")
+	_notice_fits(scene, tree, "first play")
+	expect(_play_first_orders(scene) and scene._is_free_sale(), "fixture finishes the first play")
+	await tree.process_frame
+	expect(scene._save_notice.visible, "the notice stays while saves fail")
+	expect(FileAccess.get_file_as_string(path) == "{damaged", "the damaged save is not overwritten")
+	_notice_fits(scene, tree, "free sale")
+	DirAccess.remove_absolute(path + ".unreadable")
+	scene._save_shop()
+	expect(not scene._save_notice.visible, "the notice goes once a save works")
+	expect(
+		FileAccess.get_file_as_string(path + ".unreadable") == "{damaged",
+		"the damaged save is moved aside on the retry"
+	)
+	var result := ShopSave.new(path).read_into(PastaBook.new(), SaleModel.FreeSale.new())
+	expect(result.status == "ok" and result.first_play_done, "the shop is saved")
+	await _close(scene, tree)
+	_remove(path)
+	tree.root.size = Vector2i(1280, 720)
+
+
+func _notice_fits(scene: Play, tree: SceneTree, state: String) -> void:
+	var notice := scene._save_notice.get_global_rect()
+	expect(tree.root.get_visible_rect().encloses(notice), "the notice fits in %s" % state)
+	for control: Control in scene._result.get_parent().get_children():
+		if control.visible:
+			expect(
+				not control.get_global_rect().intersects(notice),
+				"the notice leaves %s free in %s" % [control.name, state]
+			)
 
 
 func _book_blocks_bench_input(tree: SceneTree) -> void:
