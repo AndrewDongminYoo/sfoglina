@@ -136,16 +136,16 @@ func _records_on_recognition(tree: SceneTree) -> void:
 	var scene := _scene(tree, path)
 	expect(_deliver_order(scene), "first lasagna order delivers")
 	expect(scene._book.is_recorded("lasagna"), "lasagna is recorded at the first order")
-	expect(not scene._result.text.contains("면 책"), "the first-play copy stays as it was")
+	expect(not scene._result.text.contains("레시피북"), "the first-play copy stays as it was")
 	scene._start_next_order()
 	expect(_deliver_order(scene), "second lasagna order delivers")
 	var sale := scene._free_sale
 	expect(_fill_bag(sale, 0.022) and scene._deliver(), "an unnamed pappardelle bag sells")
 	expect(scene._book.is_recorded("pappardelle"), "the recognized form is recorded")
-	expect(scene._result.text.contains("면 책에 파파르델레가 기록되었어요."), "the discovery line shows")
+	expect(scene._result.text.contains("레시피북에 파파르델레가 기록되었어요."), "the discovery line shows")
 	expect(scene._advance_free_customer() and sale.is_first_bag(), "a new customer comes")
 	expect(_fill_bag(sale, 0.022) and scene._deliver(), "another pappardelle bag sells")
-	expect(not scene._result.text.contains("면 책에"), "a repeat records nothing new")
+	expect(not scene._result.text.contains("레시피북에"), "a repeat records nothing new")
 	expect(scene._advance_free_customer(), "the next customer comes")
 	scene._product_name.text = "일요일 리본"
 	expect(_fill_bag(sale, 0.010, "일요일 리본") and scene._deliver(), "a named tagliatelle bag sells")
@@ -371,9 +371,41 @@ func _book_stops_extruder_motor(tree: SceneTree) -> void:
 	_remove(path)
 
 
+## WCAG contrast ratio of two opaque colors.
+func _contrast(a: Color, b: Color) -> float:
+	var la := a.srgb_to_linear().get_luminance() + 0.05
+	var lb := b.srgb_to_linear().get_luminance() + 0.05
+	return maxf(la, lb) / minf(la, lb)
+
+
 func _book_pages(panel: PastaBookPanel, scene: Play) -> void:
 	expect(panel.title.text == "라자냐" and panel.page == 0, "the book opens at lasagna")
-	expect(panel.picture.modulate.a < 1.0, "an unrecorded picture is faded")
+	expect(
+		(
+			panel.picture.texture == PastaBookPanel.SILHOUETTES["lasagna"]
+			and not panel.seal.visible
+			and panel.status.text == PastaBookPanel.UNRECORDED_LINE
+		),
+		"an unrecorded form shows its silhouette without a seal"
+	)
+	expect(
+		panel.progress_label.text == "0 / 5" and panel.slots[0].selected,
+		"the progress counts records and the slot follows the page"
+	)
+	var note_color := panel.note.get_theme_color("font_color")
+	expect(
+		_contrast(note_color, Color("f9d69c")) >= 4.5,
+		"the note of an unrecorded form stays readable on the page"
+	)
+	expect(
+		_contrast(PastaBookPanel.INK_FADED, Color("f9d69c")) < 4.5,
+		"the contrast check rejects the faded ink it guards against"
+	)
+	var art := PastaBookPanel.BOOK.get_image()
+	expect(
+		art.get_pixel(0, 0).a == 0.0 and art.get_pixel(640, 360).a == 1.0,
+		"the book art is transparent outside the book, so the workbench shows behind it"
+	)
 	expect(panel.note.text == PastaBook.NOTES["lasagna"], "the note is shown verbatim")
 	for _i in 4:
 		panel.next_page()
@@ -385,7 +417,22 @@ func _book_pages(panel: PastaBookPanel, scene: Play) -> void:
 	expect(panel.title.text == "스파게티" and panel.locked.visible, "spaghetti is locked too")
 	scene._book.record("lasagna")
 	panel.show_book(scene._book, true)
-	expect(panel.picture.modulate.a == 1.0, "a recorded picture is clear")
+	expect(
+		(
+			panel.picture.texture == PastaBookPanel.ILLUSTRATIONS["lasagna"]
+			and panel.seal.visible
+			and panel.status.text == PastaBookPanel.RECORDED_LINE
+			and panel.slots[0].recorded
+			and not panel.slots[1].recorded
+			and panel.progress_label.text == "1 / 5"
+		),
+		"a recorded form shows its illustration, a seal, and its slot"
+	)
+	panel.slots[2].pressed.emit()
+	expect(
+		panel.page == 2 and panel.title.text == "파파르델레" and panel.slots[2].selected,
+		"a slot opens its form"
+	)
 	panel.page = 3
 	panel.next_page()
 	panel.previous_page()
@@ -407,7 +454,7 @@ func _book_fits(tree: SceneTree) -> void:
 	tree.root.size = Vector2i(1280, 720)
 
 
-## The 면 책 button and a long delivery result keep the left column on screen.
+## The 레시피북 button and a long delivery result keep the left column on screen.
 func _column_fits(tree: SceneTree, root_size: Vector2i) -> void:
 	tree.root.size = root_size
 	var scene := _scene(tree)
