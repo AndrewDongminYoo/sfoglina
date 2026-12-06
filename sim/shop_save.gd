@@ -13,6 +13,8 @@ var saving_off := false
 var _blocked_source := ""
 ## The text of the blocked file when the move failed.
 var _blocked_text := ""
+## False when the blocked file could not be opened, so its content was never judged.
+var _blocked_text_known := true
 
 
 func _init(save_path: String) -> void:
@@ -89,6 +91,7 @@ func _replace(temporary: String) -> bool:
 	# and before a successful write is still checked.
 	_blocked_source = ""
 	_blocked_text = ""
+	_blocked_text_known = true
 	return true
 
 
@@ -107,14 +110,28 @@ func _unblock() -> bool:
 	# found unreadable is moved aside. Any other file put there, such as a usable save or a
 	# save from a newer schema_version, was not loaded by this session, so it is neither
 	# moved nor overwritten.
-	if (
-		FileAccess.file_exists(_blocked_source)
-		and FileAccess.get_file_as_string(_blocked_source) != _blocked_text
-	):
-		push_warning("Not writing %s: a save this session did not load is there" % path)
+	if not _blocked_file_unchanged():
 		return false
 	if not _keep_unreadable(_blocked_source, _blocked_text):
 		push_warning("Not writing %s: an unreadable save is still there" % path)
+		return false
+	return true
+
+
+## True when the blocked file is gone or still holds the content judged unreadable.
+func _blocked_file_unchanged() -> bool:
+	if not FileAccess.file_exists(_blocked_source):
+		return true
+	var current: Variant = _read_file(_blocked_source)
+	if not current is String:
+		push_warning("Not writing %s: the blocked save still cannot be opened" % path)
+		return false
+	# A file that could not be opened at the read is judged now, as read_into() would.
+	if not _blocked_text_known and _loadable(current).is_empty():
+		_blocked_text = current
+		_blocked_text_known = true
+	if not _blocked_text_known or current != _blocked_text:
+		push_warning("Not writing %s: a save this session did not load is there" % path)
 		return false
 	return true
 
@@ -132,18 +149,37 @@ func read_into(book: PastaBook, sale: SaleModel.FreeSale) -> Dictionary:
 			source = backup
 	if not FileAccess.file_exists(source):
 		return {"status": "none", "first_play_done": false}
-	var text := FileAccess.get_file_as_string(source)
-	var parsed := _parse(text)
-	if parsed.is_empty():
-		_keep_unreadable(source, text)
+	var text: Variant = _read_file(source)
+	if not text is String:
+		# The content is not known, so a failed move leaves it to _unblock() to judge later.
+		_keep_unreadable(source, "", false)
 		return {"status": "unreadable", "first_play_done": false}
-	# The copies passed _parse(); one that does not restore again is not used.
-	if not SaleModel.FreeSale.new().restore(parsed.sale.to_save()):
+	var parsed := _loadable(text)
+	if parsed.is_empty():
 		_keep_unreadable(source, text)
 		return {"status": "unreadable", "first_play_done": false}
 	sale.restore(parsed.sale.to_save())
 	book.restore(parsed.book.recorded_forms())
 	return {"status": "ok", "first_play_done": parsed.first_play_done}
+
+
+## The file's text, or null when it cannot be opened. FileAccess.get_file_as_string() returns
+## "" for a failed open, the same as for an empty file.
+func _read_file(source: String) -> Variant:
+	var file := FileAccess.open(source, FileAccess.READ)
+	if file == null:
+		push_warning("Cannot open %s: %s" % [source, error_string(FileAccess.get_open_error())])
+		return null
+	return file.get_as_text()
+
+
+## The parsed save when read_into() would load the text, or an empty Dictionary.
+static func _loadable(text: String) -> Dictionary:
+	var parsed := _parse(text)
+	# The copies passed _parse(); one that does not restore again is not used.
+	if parsed.is_empty() or not SaleModel.FreeSale.new().restore(parsed.sale.to_save()):
+		return {}
+	return parsed
 
 
 ## The restored book, sale, and flag, or an empty Dictionary when the text is not a valid save.
@@ -172,8 +208,8 @@ static func _parse(text: String) -> Dictionary:
 
 ## Move the file aside without overwriting an earlier unreadable file. A file that is gone
 ## needs no move. text is the content that was judged unreadable; a failed move keeps it, so
-## _unblock() later moves only that file.
-func _keep_unreadable(source: String, text: String) -> bool:
+## _unblock() later moves only that file. text_known is false when the file could not be opened.
+func _keep_unreadable(source: String, text: String, text_known := true) -> bool:
 	if not FileAccess.file_exists(source):
 		return true
 	var target := path + ".unreadable"
@@ -185,6 +221,7 @@ func _keep_unreadable(source: String, text: String) -> bool:
 	if renamed != OK:
 		_blocked_source = source
 		_blocked_text = text
+		_blocked_text_known = text_known
 		saving_off = true
 		push_warning("Cannot move %s to %s: %s" % [source, target, error_string(renamed)])
 		return false

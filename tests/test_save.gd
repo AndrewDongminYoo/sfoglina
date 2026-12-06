@@ -16,6 +16,9 @@ func run(_tree: SceneTree) -> void:
 	_damaged_file()
 	_unmovable_damaged_file()
 	_failed_write_after_retry_keeps_guard()
+	_write_after_failed_retry_succeeds()
+	_failed_open_is_not_empty_text()
+	_unopenable_file_is_judged_later()
 	_restored_save_is_not_moved_aside()
 	_primary_save_after_blocked_backup_is_kept()
 	_save_put_back_during_write_is_kept()
@@ -385,6 +388,85 @@ func _failed_write_after_retry_keeps_guard() -> void:
 	_remove(path)
 
 
+## A retry that moves the damaged file aside but then fails to write lets a later write go on
+## when nothing was put back at the path.
+func _write_after_failed_retry_succeeds() -> void:
+	var path := _path("retry_recovers")
+	_write_text(path, "{not json")
+	expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+	var store := ShopSave.new(path)
+	var sale := SaleModel.FreeSale.new()
+	store.read_into(PastaBook.new(), sale)
+	DirAccess.remove_absolute(path + ".unreadable")
+	expect(DirAccess.make_dir_absolute(path + ".tmp") == OK, "fixture blocks the temporary file")
+	expect(not store.write(true, PastaBook.new(), sale), "the write after the move fails")
+	expect(not FileAccess.file_exists(path), "the damaged file is gone from the path")
+	DirAccess.remove_absolute(path + ".tmp")
+	sale.revenue = 40
+	expect(store.write(true, PastaBook.new(), sale), "the next write succeeds")
+	expect(not store.saving_off, "saving is on again")
+	var loaded := SaleModel.FreeSale.new()
+	expect(
+		(
+			ShopSave.new(path).read_into(PastaBook.new(), loaded).status == "ok"
+			and loaded.revenue == 40
+		),
+		"the new save is in place"
+	)
+	_remove(path)
+
+
+## A failed open is told from an empty file, although Godot returns "" for both.
+func _failed_open_is_not_empty_text() -> void:
+	var path := _path("open")
+	var store := ShopSave.new(path)
+	expect(not store._read_file(path) is String, "a file that cannot be opened gives no text")
+	_write_text(path, "")
+	var empty: Variant = store._read_file(path)
+	expect(empty is String and empty == "", "an empty file gives empty text")
+	_remove(path)
+
+
+## A file that cannot be opened or moved at the read is judged when it can be opened again: a
+## damaged file is then moved aside and the write succeeds, and a usable save is kept.
+func _unopenable_file_is_judged_later() -> void:
+	var good := SaleModel.FreeSale.new()
+	good.revenue = 70
+	for usable: bool in [false, true]:
+		var path := _path("unopenable")
+		var expected := "{not json"
+		if usable:
+			expect(ShopSave.new(path).write(true, PastaBook.new(), good), "fixture saves")
+			expected = FileAccess.get_file_as_string(path)
+		else:
+			_write_text(path, expected)
+		expect(DirAccess.make_dir_absolute(path + ".unreadable") == OK, "fixture blocks the move")
+		var store := UnopenableSave.new(path)
+		var sale := SaleModel.FreeSale.new()
+		var result := store.read_into(PastaBook.new(), sale)
+		expect(result.status == "unreadable" and store.saving_off, "saving is off after the read")
+		expect(not store.write(true, PastaBook.new(), sale), "a write while it cannot open fails")
+		expect(FileAccess.get_file_as_string(path) == expected, "the file is not overwritten")
+		store.closed = false
+		DirAccess.remove_absolute(path + ".unreadable")
+		sale.revenue = 40
+		if usable:
+			expect(not store.write(true, PastaBook.new(), sale), "the usable save is not replaced")
+			expect(store.saving_off, "saving stays off")
+			expect(FileAccess.get_file_as_string(path) == expected, "the usable save stays")
+			expect(not FileAccess.file_exists(path + ".unreadable"), "nothing was moved aside")
+		else:
+			expect(
+				store.write(true, PastaBook.new(), sale), "the write after access returns succeeds"
+			)
+			expect(not store.saving_off, "saving is on again")
+			expect(
+				FileAccess.get_file_as_string(path + ".unreadable") == expected,
+				"the retry moved the damaged file aside"
+			)
+		_remove(path)
+
+
 ## A good save or a newer-schema save put back at the blocked path is neither moved aside
 ## nor overwritten.
 func _restored_save_is_not_moved_aside() -> void:
@@ -591,3 +673,16 @@ class RacingSave:
 			file.store_string(put_back)
 			file.close()
 		return unblocked
+
+
+## Fails to open the save while closed is true, as a file without read permission does. Godot
+## returns "" for such a read.
+class UnopenableSave:
+	extends ShopSave
+
+	var closed := true
+
+	func _read_file(source: String) -> Variant:
+		if closed:
+			return null
+		return super._read_file(source)
