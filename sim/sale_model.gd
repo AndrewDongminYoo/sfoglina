@@ -213,6 +213,10 @@ class BundleProfile:
 class NamedProduct:
 	extends RefCounted
 
+	## The portrait of the customer who bought it; that customer comes back for it.
+	var buyer := 0
+	## The sale sequence number of its latest delivery: the named sale, a reorder, or a return.
+	var last_sold := 0
 	var name: String
 	var reference: PieceProfile
 	var bundle_reference: BundleProfile
@@ -231,10 +235,17 @@ class NamedProduct:
 class FreeSale:
 	extends RefCounted
 
-	enum BagKind { FIRST, ANONYMOUS, REORDER }
+	## REORDER is the product just named; RETURNING is an earlier product asked for again.
+	enum BagKind { FIRST, ANONYMOUS, REORDER, RETURNING }
 
 	## Saved names of BagKind, indexed by its values.
-	const BAG_KIND_KEYS := ["first", "anonymous", "reorder"]
+	const BAG_KIND_KEYS := ["first", "anonymous", "reorder", "returning"]
+	## The number of customer portraits; customers rotate through them.
+	const CUSTOMER_COUNT := 3
+	## The portrait of the first free-sale customer.
+	const FIRST_CUSTOMER := 2
+	## The chance that a customer asks for an earlier product in place of a nameable bag.
+	const RETURN_CHANCE := 0.3
 
 	const BAG_PRICE := 500
 	const PRICE_PER_GRAM := 25.0
@@ -252,6 +263,8 @@ class FreeSale:
 		"\\A\\p{White_Space}+|\\p{White_Space}+\\z"
 	)
 
+	## The portrait of the customer at the counter.
+	var customer := FIRST_CUSTOMER
 	var expenses := 0
 	var extruder_cost := 0
 	var extruder_owned := false
@@ -263,19 +276,40 @@ class FreeSale:
 	## Every registered product in registration order; product is the latest one.
 	var products: Array[NamedProduct] = []
 	var recognized_shape := ""
+	## The product that the current reorder or returning bag asks for.
+	var requested: NamedProduct
+	var return_chance := RETURN_CHANCE
+	## True when a customer came back for an earlier product.
+	var returning: bool:
+		get:
+			return _bag_kind == BagKind.RETURNING
 	var revenue := 0
+	## Decides returning visits. Without it no earlier product is asked for again.
+	var rng: RandomNumberGenerator
 	var _bag_can_be_named := true
 	var _bag_kind := BagKind.FIRST
 	var _bundle_reference: BundleProfile
 	var _packed_count := 0
 	var _pending_reorder := false
 	var _reference: PieceProfile
+	## Counts deliveries, so the last sale of each product can be compared.
+	var _sale_sequence := 0
+
+	## source decides returning visits; without one no customer comes back.
+	func _init(source: RandomNumberGenerator = null) -> void:
+		rng = source
 
 	static func grams(sheet: SheetModel) -> float:
 		return sheet.volume() * GRAMS_PER_CUBIC_METER
 
 	static func normalized_name(value: String) -> String:
 		return _edge_whitespace.sub(value, "", true)
+
+	## A randomized source for returning visits.
+	static func random_source() -> RandomNumberGenerator:
+		var source := RandomNumberGenerator.new()
+		source.randomize()
+		return source
 
 	func buy_dough() -> bool:
 		if delivered:
@@ -389,8 +423,9 @@ class FreeSale:
 	func is_first_bag() -> bool:
 		return _bag_kind == BagKind.FIRST
 
+	## True for both a reorder of the product just named and a returning visit.
 	func is_reorder() -> bool:
-		return _bag_kind == BagKind.REORDER
+		return _bag_kind == BagKind.REORDER or _bag_kind == BagKind.RETURNING
 
 	func has_next_customer() -> bool:
 		return delivered
@@ -398,17 +433,73 @@ class FreeSale:
 	func next_customer() -> bool:
 		if not has_next_customer():
 			return false
+		requested = null
 		if is_first_bag() and _pending_reorder:
 			_bag_kind = BagKind.ANONYMOUS
+			customer = _rotated_customer(product.buyer)
 		elif _bag_kind == BagKind.ANONYMOUS and _pending_reorder:
 			_bag_kind = BagKind.REORDER
 			_pending_reorder = false
+			requested = product
+			customer = product.buyer
 		else:
-			_bag_kind = BagKind.FIRST
+			var earlier := _returning_product()
+			if earlier != null:
+				_bag_kind = BagKind.RETURNING
+				requested = earlier
+				customer = earlier.buyer
+			else:
+				_bag_kind = BagKind.FIRST
+				customer = _rotated_customer()
 		_start_bag()
 		return true
 
-	## Open an empty bag of the current kind; a reorder compares with the latest product.
+	## The next portrait after the current customer, skipping the current one and avoid.
+	func _rotated_customer(avoid := -1) -> int:
+		for step in range(1, CUSTOMER_COUNT + 1):
+			var candidate := (customer + step) % CUSTOMER_COUNT
+			if candidate != customer and candidate != avoid:
+				return candidate
+		return customer
+
+	## The earlier product a customer asks for, or null when a nameable bag comes instead.
+	## A name registered again counts once, with its latest measurements. The product sold
+	## longest ago comes first; a product whose buyer is at the counter now is skipped.
+	func _returning_product() -> NamedProduct:
+		if rng == null or products.is_empty() or rng.randf() >= return_chance:
+			return null
+		var choice: NamedProduct = null
+		var choice_sold := 0
+		for item in _latest_products():
+			var sold := _last_sold_by_name(item.name)
+			if item.buyer == customer:
+				continue
+			if choice == null or sold < choice_sold:
+				choice = item
+				choice_sold = sold
+		return choice
+
+	## The latest product of each name, in order of first registration.
+	func _latest_products() -> Array[NamedProduct]:
+		var names: Array[String] = []
+		var latest := {}
+		for item in products:
+			if not latest.has(item.name):
+				names.append(item.name)
+			latest[item.name] = item
+		var result: Array[NamedProduct] = []
+		for item_name in names:
+			result.append(latest[item_name])
+		return result
+
+	func _last_sold_by_name(product_name: String) -> int:
+		var sold := 0
+		for item in products:
+			if item.name == product_name:
+				sold = maxi(sold, item.last_sold)
+		return sold
+
+	## Open an empty bag of the current kind; a reorder compares with the requested product.
 	func _start_bag() -> void:
 		delivered = false
 		last_delivered_named = false
@@ -417,8 +508,9 @@ class FreeSale:
 		recognized_shape = ""
 		_packed_count = 0
 		_bag_can_be_named = true
-		_reference = product.reference if is_reorder() and product != null else null
-		_bundle_reference = product.bundle_reference if is_reorder() and product != null else null
+		var asked := requested if is_reorder() else null
+		_reference = asked.reference if asked != null else null
+		_bundle_reference = asked.bundle_reference if asked != null else null
 
 	func can_deliver(product_name: String = "") -> bool:
 		# Cell thickness is stored with single precision.
@@ -433,11 +525,16 @@ class FreeSale:
 		if not can_deliver(product_name):
 			return false
 		var name := normalized_name(product_name) if is_first_bag() else ""
+		_sale_sequence += 1
 		last_delivered_named = not name.is_empty()
 		if last_delivered_named:
 			product = NamedProduct.new(name, _reference, _bundle_reference)
+			product.buyer = customer
+			product.last_sold = _sale_sequence
 			products.append(product)
 			_pending_reorder = true
+		elif is_reorder() and requested != null:
+			requested.last_sold = _sale_sequence
 		delivered = true
 		last_sale_price = maxi(BAG_PRICE, current_bag_price())
 		revenue += last_sale_price
@@ -447,7 +544,7 @@ class FreeSale:
 	func to_save() -> Dictionary:
 		var saved_products := []
 		for item in products:
-			var entry := {"name": item.name}
+			var entry := {"buyer": item.buyer, "last_sold": item.last_sold, "name": item.name}
 			if item.is_extruded():
 				entry["bundle"] = {
 					"die": item.bundle_reference.die, "length": item.bundle_reference.length
@@ -464,19 +561,24 @@ class FreeSale:
 			saved_products.append(entry)
 		return {
 			"bag_kind": BAG_KIND_KEYS[_bag_kind],
+			"customer": customer,
 			"delivered": delivered,
 			"expenses": expenses,
 			"extruder_cost": extruder_cost,
 			"extruder_owned": extruder_owned,
 			"pending_reorder": _pending_reorder,
 			"products": saved_products,
+			"requested": products.find(requested) if requested != null else -1,
 			"revenue": revenue,
+			"sale_sequence": _sale_sequence,
 		}
 
 	## Restore saved values with an empty bag; a delivered bag moves on to the next customer.
 	## Invalid data changes nothing. This accepts what to_save() writes and refuses data that
 	## breaks a type, range, or product rule; it is not a check against a hand-edited save.
-	func restore(data: Dictionary) -> bool:
+	## legacy reads the first save layout, which has no customers, sale order, or requested
+	## product; those take the values the game showed then.
+	func restore(data: Dictionary, legacy := false) -> bool:
 		var money := []
 		for key in ["revenue", "expenses", "extruder_cost"]:
 			# The ledger only adds sales and costs, so a negative amount is never valid.
@@ -503,9 +605,17 @@ class FreeSale:
 			and restored.any(func(p: NamedProduct): return p.is_extruded())
 		)
 		var orphan_reorder: bool = (
-			restored.is_empty() and (restored_kind == BagKind.REORDER or data["pending_reorder"])
+			restored.is_empty()
+			and (restored_kind in [BagKind.REORDER, BagKind.RETURNING] or data["pending_reorder"])
 		)
+		var cycle := {}
 		if unowned_bundle or orphan_reorder:
+			pass
+		elif legacy:
+			cycle = _legacy_cycle(restored, restored_kind)
+		else:
+			cycle = _saved_cycle(data, saved_products, restored, restored_kind)
+		if cycle.is_empty():
 			return false
 		revenue = money[0]
 		expenses = money[1]
@@ -515,11 +625,80 @@ class FreeSale:
 		product = null if restored.is_empty() else restored.back()
 		_bag_kind = restored_kind
 		_pending_reorder = data["pending_reorder"]
+		customer = cycle.customer
+		requested = null if cycle.requested < 0 else restored[cycle.requested]
+		_sale_sequence = cycle.sale_sequence
 		_start_bag()
 		if data["delivered"]:
 			delivered = true
 			next_customer()
 		return true
+
+	## The first layout: every named bag was sold to the first free-sale portrait, the anonymous
+	## customer had portrait 1, products sold in registration order, and a reorder asked for
+	## the latest product. Sets buyer and last_sold on the restored products.
+	static func _legacy_cycle(restored: Array[NamedProduct], kind: BagKind) -> Dictionary:
+		if kind == BagKind.RETURNING:
+			return {}
+		for index in restored.size():
+			restored[index].buyer = FIRST_CUSTOMER
+			restored[index].last_sold = index + 1
+		return {
+			"customer": 1 if kind == BagKind.ANONYMOUS else FIRST_CUSTOMER,
+			"requested": restored.size() - 1 if kind == BagKind.REORDER else -1,
+			"sale_sequence": restored.size(),
+		}
+
+	## The saved customer, sale order, and requested product, or an empty Dictionary when they
+	## break a range or cycle rule. Sets buyer and last_sold on the restored products.
+	static func _saved_cycle(
+		data: Dictionary, saved_products: Array, restored: Array[NamedProduct], kind: BagKind
+	) -> Dictionary:
+		var saved_customer: Variant = data.get("customer")
+		var saved_requested: Variant = data.get("requested")
+		var sequence: Variant = data.get("sale_sequence")
+		if not (
+			_is_portrait(saved_customer)
+			and _is_whole(saved_requested)
+			and saved_requested >= -1
+			and saved_requested < restored.size()
+			and _is_whole(sequence)
+			and sequence >= restored.size()
+		):
+			return {}
+		for index in restored.size():
+			var entry: Dictionary = saved_products[index]
+			var buyer: Variant = entry.get("buyer")
+			var sold: Variant = entry.get("last_sold")
+			if not (_is_portrait(buyer) and _is_whole(sold) and sold >= 1 and sold <= sequence):
+				return {}
+			restored[index].buyer = int(buyer)
+			restored[index].last_sold = int(sold)
+		var asks := kind == BagKind.REORDER or kind == BagKind.RETURNING
+		if asks != (saved_requested >= 0):
+			return {}
+		if asks and restored[int(saved_requested)].buyer != int(saved_customer):
+			return {}
+		# A reorder asks for the product just named; no returning visit comes before it.
+		if kind == BagKind.REORDER and int(saved_requested) != restored.size() - 1:
+			return {}
+		if kind == BagKind.RETURNING and data["pending_reorder"]:
+			return {}
+		# The anonymous customer before a reorder is never the buyer who comes next.
+		if (
+			kind == BagKind.ANONYMOUS
+			and data["pending_reorder"]
+			and restored.back().buyer == int(saved_customer)
+		):
+			return {}
+		return {
+			"customer": int(saved_customer),
+			"requested": int(saved_requested),
+			"sale_sequence": int(sequence),
+		}
+
+	static func _is_portrait(value: Variant) -> bool:
+		return _is_whole(value) and value >= 0 and value < CUSTOMER_COUNT
 
 	static func _restore_product(entry: Variant) -> NamedProduct:
 		if not entry is Dictionary:

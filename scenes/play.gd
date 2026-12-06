@@ -13,6 +13,7 @@ const PACK_FLIGHT_FRAMES := PackFlight.FRAMES
 
 ## The shop save file; empty means no file I/O at all, which tests rely on.
 @export var save_path := ""
+@export var return_visits := false  # Off keeps the customer cycle fixed, which tests rely on.
 var _book := PastaBook.new()
 var _book_button := Button.new()
 var _book_panel := PastaBookPanel.new()
@@ -205,6 +206,7 @@ func _build_panel() -> void:
 	layer.add_child(_save_notice)
 	_book_panel.closed.connect(_refresh_sale)
 	layer.add_child(_book_panel)
+	_free_sale.rng = SaleModel.FreeSale.random_source() if return_visits else null
 	if not save_path.is_empty():
 		_shop_save = ShopSave.new(save_path)
 		var loaded := _shop_save.read_into(_book, _free_sale)
@@ -262,7 +264,7 @@ func _reset() -> void:
 	_free_dry_elapsed = 0.0
 	_book_panel.hide()
 	if not _first_play_done:
-		_free_sale = SaleModel.FreeSale.new()
+		_free_sale = SaleModel.FreeSale.new(_free_sale.rng)
 		_greet_customer()
 		_prepare_order()
 		_result.text = _start_line
@@ -593,9 +595,7 @@ func _advance_free_customer() -> bool:
 
 func _greet_customer() -> void:
 	_product_name.clear()
-	_reorder_dialogue.clear()
-	if _free_sale.is_reorder() and _free_sale.product != null:
-		_reorder_dialogue.text = "지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % _free_sale.product.name
+	_reorder_dialogue.text = SaleCopy.reorder_line(_free_sale)
 
 
 func _start_next_order() -> void:

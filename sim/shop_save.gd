@@ -3,7 +3,9 @@ extends RefCounted
 
 ## One versioned JSON document that keeps the book and the shop between launches.
 
-const SCHEMA_VERSION := 1
+## Version 2 adds customers, the sale order, and the requested product. Version 1 still loads.
+const SCHEMA_VERSION := 2
+const LEGACY_SCHEMA_VERSION := 1
 const UNREADABLE_LINE := "저장된 기록을 읽지 못해 새로 시작해요."
 
 var path: String
@@ -158,7 +160,9 @@ func read_into(book: PastaBook, sale: SaleModel.FreeSale) -> Dictionary:
 	if parsed.is_empty():
 		_keep_unreadable(source, text)
 		return {"status": "unreadable", "first_play_done": false}
-	sale.restore(parsed.sale.to_save())
+	# The saved shop, not the checked copy: the copy has no source of returning visits, so a
+	# delivered bag would already have moved on to a customer chosen without the roll.
+	sale.restore(parsed.shop, parsed.legacy)
 	book.restore(parsed.book.recorded_forms())
 	return {"status": "ok", "first_play_done": parsed.first_play_done}
 
@@ -182,7 +186,8 @@ static func _loadable(text: String) -> Dictionary:
 	return parsed
 
 
-## The restored book, sale, and flag, or an empty Dictionary when the text is not a valid save.
+## The restored book, sale, and flag with the saved shop data, or an empty Dictionary when the
+## text is not a valid save.
 static func _parse(text: String) -> Dictionary:
 	var json := JSON.new()
 	if json.parse(text) != OK:
@@ -193,16 +198,23 @@ static func _parse(text: String) -> Dictionary:
 	if not (
 		data is Dictionary
 		and data.get("schema_version") is float
-		and data["schema_version"] == SCHEMA_VERSION
+		and (
+			data["schema_version"] == SCHEMA_VERSION
+			or data["schema_version"] == LEGACY_SCHEMA_VERSION
+		)
 		and data.get("first_play_done") is bool
 		and data.get("book") is Array
 		and data.get("shop") is Dictionary
 		and restored_book.restore(data["book"])
-		and restored_sale.restore(data["shop"])
+		and restored_sale.restore(data["shop"], data["schema_version"] == LEGACY_SCHEMA_VERSION)
 	):
 		return {}
 	return {
-		"book": restored_book, "first_play_done": data["first_play_done"], "sale": restored_sale
+		"book": restored_book,
+		"first_play_done": data["first_play_done"],
+		"legacy": data["schema_version"] == LEGACY_SCHEMA_VERSION,
+		"sale": restored_sale,
+		"shop": data["shop"],
 	}
 
 
