@@ -4,3 +4,4 @@
 
 [node name="Play" type="Node3D"]
 script = ExtResource("1")
+save_path = "user://sfoglina_shop.json"

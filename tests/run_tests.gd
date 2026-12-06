@@ -4,6 +4,7 @@ const Harness := preload("res://tests/harness.gd")
 ## Required suites are registered here even before their script exists, so that a missing
 ## suite fails as "cannot load" instead of passing or looking like a typo.
 const SUITES := {
+	"book": "res://tests/test_book.gd",
 	"cutting": "res://tests/test_cutting.gd",
 	"entry": "res://tests/test_entry_feed.gd",
 	"experiment": "res://tests/test_experiment.gd",
@@ -13,6 +14,7 @@ const SUITES := {
 	"roller": "res://tests/test_roller.gd",
 	"sag": "res://tests/test_sag.gd",
 	"sale": "res://tests/test_sale.gd",
+	"save": "res://tests/test_save.gd",
 	"sim": "res://tests/test_sim.gd",
 }
 

@@ -344,17 +344,20 @@ func _second_order(scene: Play, tree: SceneTree) -> void:
 	expect(scene._sale.sales == 1, "second bag can be delivered through the control")
 	expect(not scene._deliver() and not next_order.visible, "second sale completes once")
 	await _free_sale(scene, tree)
+	var revenue := scene._free_sale.revenue
+	var expenses := scene._free_sale.expenses
 	scene._reset()
 	expect(
 		(
-			scene._free_sale.expenses == 0
-			and scene._free_sale.revenue == 0
+			scene._is_free_sale()
+			and scene._free_sale.revenue == revenue
+			and scene._free_sale.expenses == expenses + SaleModel.FreeSale.DOUGH_COST
 			and scene._free_sale.packed_grams == 0.0
 		),
-		"full reset clears anonymous bag and accounting"
+		"after the first-play orders a full reset keeps the shop and buys fresh dough"
 	)
-	expect(guide.visible and not toggle.visible, "full reset restores automatic first-order help")
-	expect(_message(scene).contains("시계 방향"), "full reset returns to the initial action")
+	expect(not guide.visible and not toggle.visible, "the first-order help does not come back")
+	expect(scene._roller.loaded and scene._cutting.pieces.is_empty(), "the reset clears the bench")
 
 
 func _retry_after_small_cut(scene: Play, tree: SceneTree) -> void:

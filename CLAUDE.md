@@ -4,11 +4,13 @@ Sfoglina is a Godot 4.7.2 game about making fresh pasta by hand.
 The product brief is `PRODUCT.md`.
 The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
 The first two orders are described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
+The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
 
 ## Commands
 
 ```bash
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh book
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh entry
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
@@ -17,6 +19,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh rol
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sale
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh save
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh cutting
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
@@ -57,7 +60,10 @@ The name and the first piece's measurements become a shop product when the custo
 A blank name uses the anonymous sale rules.
 After a named delivery, use 다음 손님 to serve an anonymous buyer and then again to hear the original buyer order the saved product.
 Use the displayed measurements to fill the reorder bag or pack matching pieces already on the bench.
-The first anonymous-only delivery and the completed reorder each end the prototype's sale sequence.
+After the reorder the cycle starts again with a nameable bag, and an unnamed delivery is followed by another nameable bag; customers keep coming with or without the extruder.
+A product name equal to a book entry, such as 파파르델레, is refused.
+In free sale, 면 책 opens the pasta book over the workbench; bench input waits until it is closed.
+A form is recorded when a customer recognizes it at delivery, and the first lasagna order records lasagna.
 See the [named product design](docs/specs/2026-12-03-named-product-reorder-design.md) for the bag rules and exact order sequence.
 The counter shows the bag weight and the sale accounts.
 Use 새 반죽 꺼내기 to load another lump while keeping cuts already on the bench.
@@ -66,7 +72,9 @@ The workbench view keeps the roller in frame, and the customer counter stays in 
 The ready bag gets a SFOGLINA sticker when the delivery button becomes available.
 The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
-처음부터 resets both the workbench and the sale.
+The book, the ledger, the extruder, the named products, and the customer cycle are saved to `user://sfoglina_shop.json`; the workbench and the open bag are not.
+After the first-play orders, a launch or 처음부터 returns to free sale with an empty bench and one fresh lump charged as a dough purchase.
+Before that, 처음부터 resets both the workbench and the sale.
 Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.
 
 ## Play experiment 1

@@ -25,6 +25,22 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
+## Show the free-sale customer for the current bag kind and the bag state.
+func show_free_sale(free_sale: SaleModel.FreeSale) -> void:
+	sold = free_sale.delivered
+	if free_sale.is_reorder():
+		customer_kind = CustomerKind.RETURNING
+		portrait_index = 2
+	elif free_sale.is_first_bag():
+		customer_kind = CustomerKind.FIRST
+		portrait_index = 2
+	else:
+		customer_kind = CustomerKind.ANONYMOUS
+		portrait_index = 1
+	customer_present = not (free_sale.is_reorder() and sold)
+	packed = not sold and free_sale.packed_grams > 0.0
+
+
 func trigger_celebration() -> void:
 	_celebrate = 1.0
 	queue_redraw()

@@ -12,6 +12,8 @@ func run(tree: SceneTree) -> void:
 	_sale_once()
 	_free_bag_boundary()
 	_named_bag()
+	_loop_without_extruder()
+	_reserved_name_bag()
 	await _piece_transfer(tree)
 	_ruler_scale()
 	await _play_sale(tree)
@@ -205,6 +207,54 @@ func _named_bag() -> void:
 	expect(
 		mixed.deliver(full_width_space + nonbreaking_space) and mixed.product == null,
 		"Unicode whitespace sells the same bag anonymously"
+	)
+
+
+func _fill(sale: SaleModel.FreeSale, product_name: String = "") -> bool:
+	var piece := SheetModel.create(20, 40, 0.005, 0.001, 1.0, 1.0)
+	return sale.pack(piece, product_name) and sale.deliver(product_name)
+
+
+func _loop_without_extruder() -> void:
+	var sale := SaleModel.FreeSale.new()
+	expect(_fill(sale, "A") and sale.has_next_customer(), "named first bag sells")
+	expect(sale.next_customer() and not sale.is_first_bag(), "anonymous customer follows")
+	expect(_fill(sale) and sale.next_customer() and sale.is_reorder(), "original buyer reorders")
+	expect(
+		_fill(sale) and sale.has_next_customer() and not sale.extruder_owned,
+		"a reorder without the extruder still brings a next customer"
+	)
+	expect(sale.next_customer() and sale.is_first_bag(), "the cycle starts again")
+	expect(_fill(sale, "A") and sale.next_customer(), "the same name registers again")
+	expect(not sale.is_first_bag() and not sale.is_reorder(), "then an anonymous customer comes")
+	expect(sale.products.size() == 2, "every registered product is kept")
+	if sale.products.size() == 2:
+		expect(
+			sale.products[0].name == "A" and sale.products[1].name == "A",
+			"products keep their order and names"
+		)
+		expect(sale.product == sale.products[1], "the latest product is the one reordered")
+	var unnamed := SaleModel.FreeSale.new()
+	expect(
+		_fill(unnamed) and unnamed.next_customer() and unnamed.is_first_bag(),
+		"an unnamed first bag is followed by another nameable bag"
+	)
+
+
+func _reserved_name_bag() -> void:
+	var sale := SaleModel.FreeSale.new()
+	var sheet := SheetModel.create(20, 40, 0.005, 0.001, 1.0, 1.0)
+	expect(sale.pack_reason(sheet, "파파르델레") == "reserved_name", "a book name is refused")
+	expect(not sale.pack(sheet, "파파르델레"), "a book name packs nothing")
+	expect(sale.packed_grams == 0.0, "the refused bag stays empty")
+	expect(sale.pack(sheet, ""), "an unnamed piece packs")
+	expect(not sale.can_deliver("Pappardelle"), "a book name cannot be delivered")
+	expect(not sale.deliver("Pappardelle") and sale.product == null, "no product takes it")
+	expect(sale.can_deliver(""), "the bag still sells without a name")
+	var bundle := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.SPAGHETTI, 0.22, 4.5)
+	expect(
+		SaleModel.FreeSale.new().pack_bundle_reason(bundle, "spaghetti") == "reserved_name",
+		"a book name is refused for a bundle too"
 	)
 
 
@@ -494,7 +544,13 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 		"reorder credits proportional sale without rewriting"
 	)
 	expect(not scene._counter.customer_present, "returning regular leaves after reorder delivery")
-	expect(not scene._deliver() and not next.visible, "first-play return is spent once")
+	expect(not scene._deliver() and next.visible, "customers keep coming after the reorder")
+	await tree.process_frame
+	_click(tree, next)
+	expect(
+		bag.is_first_bag() and bag.product == product,
+		"after the reorder a new nameable bag opens and the product stays"
+	)
 
 
 func _click(tree: SceneTree, control: Control) -> void:

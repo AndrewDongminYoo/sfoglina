@@ -11,6 +11,14 @@ const EXTRUDER_VIEW: Array[Vector3] = [Vector3(0.24, 0.22, 0.96), Vector3(-0.12,
 const EXTRUDER_POS := Vector3(-0.14, 0.0, 0.54)
 const PACK_FLIGHT_FRAMES := PackFlight.FRAMES
 
+## The shop save file; empty means no file I/O at all, which tests rely on.
+@export var save_path := ""
+var _book := PastaBook.new()
+var _book_button := Button.new()
+var _book_panel := PastaBookPanel.new()
+var _first_play_done := false
+var _shop_save: ShopSave
+var _start_line := ""
 var _sale := SaleModel.new()
 var _free_sale := SaleModel.FreeSale.new()
 var _extruder := ExtruderModel.new()
@@ -124,6 +132,7 @@ func _build_panel() -> void:
 			_buy_extruder,
 		],
 		[_view_button, "FreeBenchView", "", _toggle_free_view],
+		[_book_button, "PastaBook", "면 책", _open_book],
 	]:
 		var btn: Button = entry[0]
 		btn.name = entry[1]
@@ -192,6 +201,13 @@ func _build_panel() -> void:
 	_next_order_button.pressed.connect(_start_next_order)
 	order_panel.add_child(_next_order_button)
 	_customer.add_child(_counter)
+	_book_panel.closed.connect(_refresh_sale)
+	layer.add_child(_book_panel)
+	if not save_path.is_empty():
+		_shop_save = ShopSave.new(save_path)
+		var loaded := _shop_save.read_into(_book, _free_sale)
+		_first_play_done = loaded.status == "ok" and loaded.first_play_done
+		_start_line = ShopSave.UNREADABLE_LINE if loaded.status == "unreadable" else ""
 
 
 func _build_view_bar(parent: VBoxContainer) -> void:
@@ -241,10 +257,39 @@ func _reset() -> void:
 	_free_roller_view = false
 	_extruder_view = false
 	_free_dry_elapsed = 0.0
-	_free_sale = SaleModel.FreeSale.new()
-	_product_name.clear()
-	_reorder_dialogue.clear()
+	_book_panel.hide()
+	if not _first_play_done:
+		_free_sale = SaleModel.FreeSale.new()
+		_greet_customer()
+		_prepare_order()
+		_result.text = _start_line
+		_start_line = ""
+		return
+	# Saved values stay; the open bag is emptied and a fresh lump is bought for the rollers.
 	_prepare_order()
+	_second_order = true
+	_sale.sales = 1
+	_free_sale.restore(_free_sale.to_save())
+	_free_sale.buy_dough()
+	if _free_sale.extruder_owned:
+		_extruder_rig.show()
+		_extruder_rig.sync(_extruder)
+	_greet_customer()
+	_save_shop()
+	_refresh_sale()
+
+
+func _save_shop() -> void:
+	if _shop_save != null:
+		_shop_save.write(_first_play_done, _book, _free_sale)
+
+
+func _open_book() -> void:
+	_bench_rulers.release()
+	_extruder_rig.release_bench(_cutting.bench)
+	_release()
+	_extruder_toggle_motor(false)
+	_book_panel.show_book(_book, _free_sale.extruder_owned)
 
 
 func _physics_process(delta: float) -> void:
@@ -279,19 +324,21 @@ func _frame() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var button := event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
-			if _bench_rulers.busy():
-				_bench_rulers.release()
-			if _extruder_rig.busy():
-				_extruder_rig.motion_bench(_bench_point(button.position))
-				_extruder_rig.release_bench(_cutting.bench)
-				_refresh_sale()
+	if _book_panel.visible:
+		return
+	var button := event as InputEventMouseButton
+	if button != null and button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+		_bench_rulers.release()
+		if _extruder_rig.busy():
+			_extruder_rig.motion_bench(_bench_point(button.position))
+			_extruder_rig.release_bench(_cutting.bench)
+			_refresh_sale()
 	super._input(event)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _book_panel.visible:
+		return
 	if _extruder_view:
 		_handle_extruder_input(event)
 		return
@@ -381,7 +428,7 @@ func _roller_input_enabled() -> bool:
 
 
 func _is_free_sale() -> bool:
-	return _second_order and _sale.sales != 0
+	return _first_play_done or (_second_order and _sale.sales != 0)
 
 
 func _can_use_cutting_place() -> bool:
@@ -429,8 +476,7 @@ func _set_extruder_view(active: bool) -> void:
 		_free_cutting_view = false
 		_put_down_knife()
 	else:
-		_extruder.set_motor(false)
-		_extruder_motor_button.set_pressed_no_signal(false)
+		_extruder_toggle_motor(false)
 
 
 func _buy_extruder() -> bool:
@@ -440,6 +486,7 @@ func _buy_extruder() -> bool:
 	_extruder_rig.sync(_extruder)
 	_audio.play_deliver()
 	_result.text = "압출기를 들여놓았어요. 압출기 보기를 눌러 면을 뽑아 보세요."
+	_save_shop()
 	_refresh_sale()
 	return true
 
@@ -461,6 +508,7 @@ func _extruder_load() -> bool:
 	_audio.play_pack()
 	_extruder_rig.sync(_extruder)
 	_result.text = "압출기에 새 반죽을 넣었어요."
+	_save_shop()
 	_refresh_sale()
 	return true
 
@@ -527,17 +575,23 @@ func _buy_dough() -> void:
 	_free_cutting_view = false
 	_put_down_knife()
 	_result.text = "새 반죽을 롤러에 넣었어요."
+	_save_shop()
 	_load_fresh_dough()
 
 
 func _advance_free_customer() -> bool:
 	if not _free_sale.next_customer():
 		return false
+	_greet_customer()
+	_save_shop()
+	return true
+
+
+func _greet_customer() -> void:
 	_product_name.clear()
 	_reorder_dialogue.clear()
 	if _free_sale.is_reorder() and _free_sale.product != null:
 		_reorder_dialogue.text = "지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % _free_sale.product.name
-	return true
 
 
 func _start_next_order() -> void:
@@ -738,7 +792,10 @@ func _pack_matching() -> int:
 	var packed_count := 0
 	var name := _product_name.text
 	for item in candidates:
-		if _pack_batch_item(item, name, mini(packed_count * 2, 16)):
+		var delay := mini(packed_count * 2, 16)
+		if BatchPack.pack_item(
+			self, _pack_flights, _free_sale, _cutting, _extruder_rig, item, name, delay
+		):
 			packed_count += 1
 	if packed_count == 0:
 		return 0
@@ -748,32 +805,6 @@ func _pack_matching() -> int:
 	)
 	_refresh_sale()
 	return packed_count
-
-
-func _pack_batch_item(item: Node3D, name: String, delay: int) -> bool:
-	if item is SheetMesh:
-		var piece := item as SheetMesh
-		if _free_sale.pack_reason(piece.sheet, name) != "" or not _cutting.take_piece(piece):
-			return false
-		if not _free_sale.pack(piece.sheet, name):
-			_cutting.add_child(piece)
-			_cutting.pieces.append(piece)
-			return false
-		_pack_flights.start(self, piece, delay)
-		return true
-	var data := _extruder_rig.bundle_data(item)
-	if (
-		data == null
-		or _free_sale.pack_bundle_reason(data, name) != ""
-		or not _extruder_rig.take_bundle(item)
-	):
-		return false
-	if not _free_sale.pack_bundle(data, name):
-		add_child(item)
-		_extruder_rig.bundles.append(item)
-		return false
-	_pack_flights.start(self, item, delay)
-	return true
 
 
 func _deliver() -> bool:
@@ -786,10 +817,18 @@ func _deliver() -> bool:
 		if _free_sale.last_delivered_named and _free_sale.product != null:
 			_product_name.text = _free_sale.product.name
 			_result.text += "\n상품 이름을 기록했어요."
+		var form := _free_sale.recognized_shape
+		if _book.record(form):
+			_result.text += "\n" + SaleCopy.discovery_line(form)
+		_save_shop()
 		_refresh_sale()
 		return true
 	if not _sale.deliver():
 		return false
+	# The first-play orders record lasagna quietly so that their copy stays as it was.
+	_book.record("lasagna")
+	_first_play_done = _first_play_done or _second_order
+	_save_shop()
 	_audio.play_deliver()
 	_counter.trigger_celebration()
 	_result.text = "판매를 마쳤어요.\n"
@@ -799,12 +838,17 @@ func _deliver() -> bool:
 
 
 func _product_name_changed(new_name: String) -> void:
-	if (
+	var reason := ""
+	if _free_sale.is_first_bag() and PastaBook.is_reserved_name(new_name):
+		reason = "reserved_name"
+	elif (
 		not SaleModel.FreeSale.normalized_name(new_name).is_empty()
 		and not _free_sale.can_name_bag()
 	):
-		_result.text = SaleCopy.REASONS["mixed_bag"]
-	elif _result.text == SaleCopy.REASONS["mixed_bag"]:
+		reason = "mixed_bag"
+	if reason != "":
+		_result.text = SaleCopy.REASONS[reason]
+	elif _result.text in [SaleCopy.REASONS["mixed_bag"], SaleCopy.REASONS["reserved_name"]]:
 		_result.text = ""
 	_refresh_sale()
 
@@ -855,6 +899,7 @@ func _refresh_sale() -> void:
 	_product_name.editable = not _free_sale.delivered
 	_reorder_dialogue.visible = free and _free_sale.is_reorder() and not _free_sale.delivered
 	_dough_button.visible = free and not _extruder_view
+	_book_button.visible = free
 	_dough_button.disabled = not _can_buy_dough()
 	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
 	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
@@ -884,7 +929,8 @@ func _refresh_sale() -> void:
 	_refresh_selection_visual(piece, selected_sheet, bundle_node, selected_bundle, free)
 
 	if free:
-		_refresh_free_counter()
+		_counter.show_free_sale(_free_sale)
+		_order.text = SaleCopy.free_order(_free_sale)
 	else:
 		_counter.customer_kind = Counter.CustomerKind.FIRST
 		_counter.customer_present = true
@@ -918,55 +964,11 @@ func _refresh_selection_visual(
 	_measure.visible = idle and selected_sheet
 	_outline.visible = idle and not _extruder_rig.busy() and selected
 	if _measure.visible:
-		var frame := piece.global_transform.orthonormalized()
-		var bounds := SaleModel.footprint(piece.sheet)
-		var cell := Vector2(piece.sheet.cell_width, piece.sheet.cell_length)
-		var size := Vector2(bounds.size) * cell
-		var center := (
-			(Vector2(bounds.position) + Vector2(bounds.size) * 0.5) * cell
-			- Vector2(piece.sheet.width(), piece.sheet.length()) * 0.5
-		)
-		_outline.transform = frame
-		_outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
-		_outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
-		var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
-		_measure.transform = frame
-		_measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
-		var left := INF
-		for other in _cutting.pieces:
-			left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
-		_measure.position.x = left - 0.02
+		PackFlight.place_on_piece(_outline, _measure, piece, _cutting.pieces)
 	elif _outline.visible and selected_bundle:
 		var data := _extruder_rig.bundle_data(bundle_node)
 		if data != null:
-			_outline.transform = bundle_node.global_transform.orthonormalized()
-			_outline.scale = Vector3(ExtruderRig.BUNDLE_HIT_WIDTH + 0.004, 1.0, data.length + 0.004)
-			_outline.position = bundle_node.global_position + Vector3(0.0, 0.004, 0.0)
-
-
-func _refresh_free_counter() -> void:
-	var sold := _free_sale.delivered
-	var minimum := SaleModel.FreeSale.MINIMUM_GRAMS
-	var grams := _free_sale.packed_grams
-	if not sold and not _free_sale.can_deliver():
-		grams = minf(grams, minimum - 0.1)
-	if _free_sale.is_reorder():
-		_counter.customer_kind = Counter.CustomerKind.RETURNING
-		_counter.portrait_index = 2
-	elif _free_sale.is_first_bag():
-		_counter.customer_kind = Counter.CustomerKind.FIRST
-		_counter.portrait_index = 2
-	else:
-		_counter.customer_kind = Counter.CustomerKind.ANONYMOUS
-		_counter.portrait_index = 1
-	_counter.customer_present = not (_free_sale.is_reorder() and sold)
-	_counter.packed = not sold and grams > 0.0
-	_counter.sold = sold
-	var request := SaleCopy.free_request(_free_sale)
-	_order.text = (
-		"%s\n봉투 %.1f / %.0f g\n보유 %d (판매 수입 %d · 재료비 %d)"
-		% [request, grams, minimum, _free_sale.balance(), _free_sale.revenue, _free_sale.expenses]
-	)
+			PackFlight.place_on_bundle(_outline, bundle_node, data.length)
 
 
 func _refresh_guide() -> void:
