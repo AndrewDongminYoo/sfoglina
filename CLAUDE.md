@@ -62,7 +62,10 @@ After a named delivery, use 다음 손님 to serve an anonymous buyer and then a
 Use the displayed measurements to fill the reorder bag or pack matching pieces already on the bench.
 After the reorder the cycle starts again with a nameable bag, and an unnamed delivery is followed by another nameable bag; customers keep coming with or without the extruder.
 A product name equal to a book entry, such as 파파르델레, is refused.
-In free sale, 면 책 opens the pasta book over the workbench; bench input waits until it is closed.
+In free sale, 레시피북 opens the recipe book over the workbench; bench input waits until it is closed.
+The book is an open hardcover spread: the left page lists every form in slots with the progress, and the right page shows the selected form; click a slot to open it.
+A recorded form shows its illustration and a red seal; a form not yet recorded shows a brown silhouette in a dashed slot.
+The book art, illustrations, and silhouettes are in `assets/recipe_book/`, and the Nanum Myeongjo fonts (OFL) are in `assets/fonts/`.
 A form is recorded when a customer recognizes it at delivery, and the first lasagna order records lasagna.
 See the [named product design](docs/specs/2026-12-03-named-product-reorder-design.md) for the bag rules and exact order sequence.
 The counter shows the bag weight and the sale accounts.

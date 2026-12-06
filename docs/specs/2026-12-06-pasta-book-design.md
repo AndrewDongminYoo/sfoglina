@@ -182,3 +182,21 @@ The counter's `customer_present = not (is_reorder() and sold)` rule and the "다
 - Scene test in `scenes/play.tscn`: with a completed save, the game starts in free sale; selling a pappardelle bag records the page and shows the discovery line; "처음부터" keeps the record.
 - `GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all`, then `trunk fmt` and `trunk check`.
 - A playtest by the user: from a fresh save, finish the first-play orders, open the book, and try to make tagliatelle from its note alone.
+
+## 2026-12-06 correction: recipe book name and look
+
+The user renamed the book from "면 책" to "레시피북" and approved a new look from a rendered mock.
+Where this document gives Korean copy with "면 책", read "레시피북": the button is "레시피북", the refusal is "레시피북에 있는 이름이에요. 다른 이름을 붙여 주세요.", and the discovery line is "레시피북에 %s가 기록되었어요.".
+
+The approved look replaces the single page with a faded picture:
+
+- The book is an open hardcover spread over the workbench: a generated book image with a leather cover, metal corners, a red ribbon, and two parchment pages (`assets/recipe_book/book_spread.png`).
+- The left page shows the title "레시피북", the progress "손님이 알아본 면 N / 5", and five slots in two groups, "손으로 써는 면" and "압출기로 뽑는 면". Clicking a slot opens that form on the right page; keyboard focus stays on 이전, 다음, and 닫기.
+- The right page shows the name, a status line, the picture, the cook's note, and 이전/다음.
+- A recorded form: the color illustration, a light paper slot with a gold border, a red seal "기록", and the status "손님이 알아봤어요" in red.
+- A form not yet recorded: a brown silhouette with "?", a darker dashed slot, a faded slot name, and the status "아직 손님이 알아보지 못했어요" in faded ink. This replaces the faded color picture of option B; the name and the note stay visible, and the note keeps full ink because it is the player's guide to that form.
+- The book art is transparent outside the book, so the dimmed workbench shows around it.
+- While the extruder is not owned, the extruded slots carry a padlock and the right page keeps the locked line.
+- The illustrations were generated in one hand-drawn vintage cookbook style so the five forms match; each is about 150 px, so the right page shows it at about half the page width.
+- Colors, sampled from the book art: page `#F9D69C`, ink `#4A2A14`, faded ink `#8A6A4A`, leather `#60270D`, gold `#C8923A`, seal and ribbon `#7B0E0B`.
+- Typeface: Nanum Myeongjo Regular and Bold (SIL Open Font License), bundled in `assets/fonts/` with `OFL.txt`. Noto Serif KR was not used because the variable font is about 24 MB.
