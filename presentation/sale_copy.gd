@@ -56,6 +56,15 @@ static func refusal(reason: String, is_reorder: bool) -> String:
 	return ""
 
 
+## What a reorder or returning customer says on arrival; empty for any other customer.
+static func reorder_line(free_sale: SaleModel.FreeSale) -> String:
+	if not free_sale.is_reorder() or free_sale.requested == null:
+		return ""
+	if free_sale.returning:
+		return "오랜만이에요. 예전에 샀던 ‘%s’, 아직 만들어요?\n한 봉투 주세요." % free_sale.requested.name
+	return "지난번에 맛있게 먹었어요.\n‘%s’ 한 봉투 더 주세요." % free_sale.requested.name
+
+
 static func first_order(sold: bool) -> String:
 	return "고마워요! 집에서 맛있게 구워 먹을게요." if sold else "라자냐 한 봉투 주세요.\n19~24 × 5.5~8 cm, 1 mm보다 얇게요."
 
@@ -69,10 +78,10 @@ static func free_request(free_sale: SaleModel.FreeSale) -> String:
 				if free_sale.can_buy_extruder()
 				else "역시 이 맛이에요! 다음에도 또 올게요."
 			)
-		if free_sale.product.is_extruded():
-			var b_ref := free_sale.product.bundle_reference
+		if free_sale.requested.is_extruded():
+			var b_ref := free_sale.requested.bundle_reference
 			return "%s · 길이 %.1f cm" % [ExtruderModel.die_label(b_ref.die), b_ref.length * 100.0]
-		var profile := free_sale.product.reference
+		var profile := free_sale.requested.reference
 		return (
 			"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · %s"
 			% [

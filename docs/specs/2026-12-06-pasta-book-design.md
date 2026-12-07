@@ -23,7 +23,7 @@ It also settles the brief's open item "도감 등록 시점": a form is recorded
 
 ## Non-goals
 
-- Returning customers who ask for any earlier named product, and the frequency of return visits. These are the next piece of work.
+- Returning customers who ask for any earlier named product, and the frequency of return visits. These are the next piece of work, now in the [returning customers design](2026-12-07-returning-customers-design.md), which also replaces this design's rule that a reorder always asks for `FreeSale.product`.
 - New pasta forms, new dies, or new tools (product brief stage 4).
 - Saving the workbench: dough, cut pieces, extruded bundles, the open bag, drying state.
 - A challenge mode, a per-form guide, or any order that the book creates.

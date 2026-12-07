@@ -5,6 +5,7 @@ The product brief is `PRODUCT.md`.
 The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
 The first two orders are described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
 The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
+Returning customers and customer rotation are described in `docs/specs/2026-12-07-returning-customers-design.md`.
 
 ## Commands
 
@@ -61,6 +62,8 @@ A blank name uses the anonymous sale rules.
 After a named delivery, use 다음 손님 to serve an anonymous buyer and then again to hear the original buyer order the saved product.
 Use the displayed measurements to fill the reorder bag or pack matching pieces already on the bench.
 After the reorder the cycle starts again with a nameable bag, and an unnamed delivery is followed by another nameable bag; customers keep coming with or without the extruder.
+Where a nameable bag would come, a customer sometimes comes back instead for the earlier product sold longest ago; the counter shows its measurements.
+Customers rotate through three faces, a new customer is never the one just served, and a reorder or a return is made by the product's buyer.
 A product name equal to a book entry, such as 파파르델레, is refused.
 In free sale, 레시피북 opens the recipe book over the workbench; bench input waits until it is closed.
 The book is an open hardcover spread: the left page lists every form in slots with the progress, and the right page shows the selected form; click a slot to open it.

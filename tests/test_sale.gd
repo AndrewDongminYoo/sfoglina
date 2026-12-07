@@ -13,6 +13,10 @@ func run(tree: SceneTree) -> void:
 	_free_bag_boundary()
 	_named_bag()
 	_loop_without_extruder()
+	_returning_customers()
+	_least_recent_choice()
+	_customer_rotation()
+	_same_name_returns_once()
 	_reserved_name_bag()
 	await _piece_transfer(tree)
 	_ruler_scale()
@@ -241,6 +245,131 @@ func _loop_without_extruder() -> void:
 	)
 
 
+## A sale whose returning visits always come when a nameable bag would.
+func _returning_sale() -> SaleModel.FreeSale:
+	var sale := SaleModel.FreeSale.new()
+	sale.rng = RandomNumberGenerator.new()
+	sale.rng.seed = 7
+	sale.return_chance = 1.0
+	return sale
+
+
+func _returning_customers() -> void:
+	var sale := _returning_sale()
+	expect(
+		_fill(sale) and sale.next_customer() and sale.is_first_bag(),
+		"without a product no one comes back"
+	)
+	expect(_fill(sale, "A"), "A is named")
+	var a := sale.product
+	expect(a != null and a.buyer == sale.customer, "a product records its buyer")
+	expect(
+		sale.next_customer() and not sale.is_first_bag() and not sale.is_reorder(),
+		"the anonymous customer still comes between a named sale and its reorder"
+	)
+	expect(sale.customer != a.buyer, "the anonymous customer is not the buyer")
+	expect(_fill(sale) and sale.next_customer(), "the anonymous bag sells")
+	expect(
+		sale.is_reorder() and not sale.returning and sale.requested == a,
+		"the reorder of the product just named comes first"
+	)
+	expect(sale.customer == a.buyer, "the buyer comes back for the reorder")
+	expect(
+		_fill(sale) and sale.next_customer() and sale.is_first_bag(),
+		"the buyer just served is not asked back at once"
+	)
+	expect(_fill(sale, "B"), "B is named")
+	var b := sale.product
+	expect(
+		sale.next_customer() and _fill(sale) and sale.next_customer() and sale.requested == b,
+		"B is reordered"
+	)
+	expect(_fill(sale) and sale.next_customer(), "B's reorder sells")
+	expect(
+		sale.returning and sale.is_reorder() and sale.requested == a,
+		"a customer comes back for the earlier product"
+	)
+	expect(sale.customer == a.buyer, "the earlier product's buyer comes back")
+	expect(
+		Play.SaleCopy.reorder_line(sale).begins_with("오랜만이에요. 예전에 샀던 ‘A’"),
+		"the returning customer says it has been a while and names the product"
+	)
+	var other := SheetModel.create(15, 37, 0.005, 0.001, 1.0, 1.0)
+	expect(not sale.pack(other), "a returning bag uses the reorder piece rules")
+	var a_sold := a.last_sold
+	expect(_fill(sale) and a.last_sold > a_sold, "a returning sale updates the last sale")
+	expect(
+		sale.next_customer() and sale.returning and sale.requested == b,
+		"the product sold longest ago comes back next"
+	)
+	sale.return_chance = 0.0
+	expect(
+		_fill(sale) and sale.next_customer() and sale.is_first_bag(),
+		"without the roll a nameable bag comes"
+	)
+
+
+func _least_recent_choice() -> void:
+	var sale := SaleModel.FreeSale.new()
+	expect(_fill(sale, "A") and sale.next_customer(), "A is named")
+	expect(_fill(sale) and sale.next_customer() and _fill(sale), "A is reordered")
+	expect(sale.next_customer() and _fill(sale, "B") and sale.next_customer(), "B is named")
+	expect(_fill(sale) and sale.next_customer() and _fill(sale), "B is reordered")
+	# Neither buyer is at the counter, so only the last sale decides.
+	var away := (sale.customer + 1) % SaleModel.FreeSale.CUSTOMER_COUNT
+	for item in sale.products:
+		item.buyer = away
+	sale.rng = RandomNumberGenerator.new()
+	sale.return_chance = 1.0
+	expect(
+		(
+			sale.products[0].last_sold < sale.products[1].last_sold
+			and sale.next_customer()
+			and sale.requested == sale.products[0]
+		),
+		"the product sold longest ago is asked for"
+	)
+
+
+func _customer_rotation() -> void:
+	var sale := SaleModel.FreeSale.new()
+	var seen := {}
+	var ok := true
+	for index in 12:
+		var previous := sale.customer
+		seen[previous] = true
+		var product_name := "N%d" % index if index % 3 == 0 else ""
+		ok = ok and _fill(sale, product_name) and sale.next_customer()
+		if not sale.is_reorder():
+			ok = ok and sale.customer != previous
+	expect(ok, "a new customer is never the customer just served")
+	expect(seen.size() == SaleModel.FreeSale.CUSTOMER_COUNT, "customers rotate through every face")
+
+
+func _same_name_returns_once() -> void:
+	var sale := SaleModel.FreeSale.new()
+	var wide := SheetModel.create(24, 40, 0.005, 0.001, 1.0, 1.0)
+	expect(_fill(sale, "A"), "A is named")
+	expect(
+		sale.next_customer() and _fill(sale) and sale.next_customer() and _fill(sale),
+		"A is reordered"
+	)
+	expect(sale.next_customer() and _fill(sale, "B"), "B is named")
+	expect(
+		sale.next_customer() and _fill(sale) and sale.next_customer() and _fill(sale),
+		"B is reordered"
+	)
+	expect(
+		sale.next_customer() and sale.pack(wide, "A") and sale.deliver("A"),
+		"A is named again with other measurements"
+	)
+	var latest := sale._latest_products()
+	expect(
+		latest.size() == 2 and latest[0] == sale.products[2] and latest[1] == sale.products[1],
+		"a name registered again counts once, with its latest measurements"
+	)
+
+
 func _reserved_name_bag() -> void:
 	var sale := SaleModel.FreeSale.new()
 	var sheet := SheetModel.create(20, 40, 0.005, 0.001, 1.0, 1.0)
@@ -466,7 +595,8 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 		"intervening buyer is visually distinguished as a new customer"
 	)
 	expect(
-		scene._counter.portrait_index == 1, "intervening buyer uses a different customer portrait"
+		scene._counter.portrait_index != product.buyer,
+		"intervening buyer uses a different customer portrait"
 	)
 	expect(not scene._counter.sealed, "the next customer starts without a sticker")
 	expect(
@@ -507,7 +637,7 @@ func _returning_customer(scene: Play, tree: SceneTree) -> void:
 		"returning buyer is visually distinguished as a regular"
 	)
 	expect(
-		scene._counter.portrait_index == 2,
+		scene._counter.portrait_index == product.buyer,
 		"returning buyer brings back the original named-bag customer portrait"
 	)
 	expect(

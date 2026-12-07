@@ -8,6 +8,10 @@ func run(_tree: SceneTree) -> void:
 	_round_trip_is_stable()
 	_restores_undelivered_reorder()
 	_restores_delivered_bag()
+	_restores_undelivered_return()
+	_legacy_save_loads()
+	_bad_cycles()
+	_delivered_save_rolls_on_load()
 	_missing_file()
 	_backup_recovers()
 	_backup_read_in_place()
@@ -208,6 +212,143 @@ func _restores_delivered_bag() -> void:
 	_remove(path)
 
 
+## A sale whose customer came back for the earlier of two products and has not been served.
+func _returning_fixture() -> SaleModel.FreeSale:
+	var sale := SaleModel.FreeSale.new()
+	var ok := _fill(sale, "A") and sale.next_customer() and _fill(sale) and sale.next_customer()
+	ok = ok and _fill(sale) and sale.next_customer() and _fill(sale, "B") and sale.next_customer()
+	ok = ok and _fill(sale) and sale.next_customer() and _fill(sale)
+	sale.rng = RandomNumberGenerator.new()
+	sale.return_chance = 1.0
+	ok = ok and sale.next_customer() and sale.returning
+	expect(ok and sale.requested == sale.products[0], "fixture reaches a return for A")
+	return sale
+
+
+func _restores_undelivered_return() -> void:
+	var path := _path("return")
+	var sale := _returning_fixture()
+	expect(sale.pack(_piece()), "fixture fills part of the returning bag")
+	ShopSave.new(path).write(true, PastaBook.new(), sale)
+	var loaded := SaleModel.FreeSale.new()
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.returning, "the returning customer comes back")
+	expect(
+		loaded.requested == loaded.products[0] and loaded.customer == sale.customer,
+		"the same customer asks for the same product"
+	)
+	expect(loaded.packed_grams == 0.0 and not loaded.delivered, "with an empty bag")
+	for index in sale.products.size():
+		expect(
+			(
+				loaded.products[index].buyer == sale.products[index].buyer
+				and loaded.products[index].last_sold == sale.products[index].last_sold
+			),
+			"product %d keeps its buyer and last sale" % index
+		)
+	var copy := SaleModel.FreeSale.new()
+	expect(
+		copy.restore(loaded.to_save()) and _text(copy.to_save()) == _text(loaded.to_save()),
+		"a returning save restores to the same values"
+	)
+	_remove(path)
+
+
+## A version 1 save loads with the customers the game showed then.
+func _legacy_save_loads() -> void:
+	var path := _path("legacy")
+	var sale := SaleModel.FreeSale.new()
+	var ok := _fill(sale, "A") and sale.next_customer() and _fill(sale) and sale.next_customer()
+	ok = ok and _fill(sale) and sale.next_customer() and _fill(sale, "B") and sale.next_customer()
+	ok = ok and _fill(sale) and sale.next_customer()
+	expect(ok and sale.is_reorder(), "fixture reaches the reorder of B")
+	var shop := sale.to_save()
+	for key in ["customer", "requested", "sale_sequence"]:
+		shop.erase(key)
+	for entry: Dictionary in shop["products"]:
+		entry.erase("buyer")
+		entry.erase("last_sold")
+	var legacy := {"schema_version": 1, "first_play_done": true, "book": [], "shop": shop}
+	_write_text(path, JSON.stringify(legacy))
+	var loaded := SaleModel.FreeSale.new()
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.is_reorder(), "a version 1 save loads")
+	expect(
+		(
+			loaded.requested == loaded.products[1]
+			and loaded.customer == SaleModel.FreeSale.FIRST_CUSTOMER
+			and loaded.products[0].buyer == SaleModel.FreeSale.FIRST_CUSTOMER
+			and loaded.products[0].last_sold < loaded.products[1].last_sold
+		),
+		"the reorder asks for the latest product, and products sold in registration order"
+	)
+	var text := FileAccess.get_file_as_string(path)
+	expect(text == JSON.stringify(legacy), "loading does not rewrite the file")
+	shop["bag_kind"] = "returning"
+	var refused := SaleModel.FreeSale.new()
+	expect(not refused.restore(shop, true), "a version 1 save has no returning customer")
+	_remove(path)
+
+
+## A save made right after a delivery picks the next customer on load with the game's roll,
+## the same as pressing 다음 손님 would.
+func _delivered_save_rolls_on_load() -> void:
+	var path := _path("delivered_roll")
+	var sale := SaleModel.FreeSale.new()
+	var ok := _fill(sale, "A") and sale.next_customer() and _fill(sale) and sale.next_customer()
+	ok = ok and _fill(sale) and sale.next_customer() and _fill(sale)
+	expect(ok and sale.is_first_bag() and sale.delivered, "fixture sells an unnamed bag")
+	ShopSave.new(path).write(true, PastaBook.new(), sale)
+	var loaded := SaleModel.FreeSale.new(RandomNumberGenerator.new())
+	loaded.return_chance = 1.0
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(
+		result.status == "ok" and loaded.returning and loaded.requested == loaded.products[0],
+		"the next customer after a load can come back for an earlier product"
+	)
+	_remove(path)
+
+
+func _bad_cycles() -> void:
+	var good := _returning_fixture().to_save()
+	var cases := {
+		"a returning bag without a product": {"requested": -1},
+		"a customer who is not the buyer": {"customer": (int(good["customer"]) + 1) % 3},
+		"a customer outside the portraits": {"customer": 3},
+		"a requested index past the products": {"requested": 2},
+		"a sale order behind the products": {"sale_sequence": 1},
+		"a return before a pending reorder": {"pending_reorder": true},
+	}
+	var reorder := good.duplicate(true)
+	reorder["bag_kind"] = "reorder"
+	var late := good.duplicate(true)
+	late["products"][0]["last_sold"] = int(good["sale_sequence"]) + 1
+	var buyer := good.duplicate(true)
+	buyer["products"][1]["buyer"] = -1
+	var waiting := SaleModel.FreeSale.new()
+	expect(
+		_fill(waiting, "A") and waiting.next_customer(), "fixture reaches the anonymous customer"
+	)
+	var anonymous := waiting.to_save()
+	expect(SaleModel.FreeSale.new().restore(anonymous), "the anonymous customer restores")
+	anonymous["customer"] = waiting.product.buyer
+	var broken := {
+		"an anonymous customer who is the pending buyer": anonymous,
+		"a reorder of a product other than the latest": reorder,
+		"a last sale after the sale order": late,
+		"a buyer outside the portraits": buyer,
+	}
+	for label: String in cases:
+		var data := good.duplicate(true)
+		data.merge(cases[label], true)
+		broken[label] = data
+	for label: String in broken:
+		var sale := SaleModel.FreeSale.new()
+		sale.revenue = 300
+		expect(not sale.restore(broken[label]) and sale.revenue == 300, "%s fails" % label)
+	expect(SaleModel.FreeSale.new().restore(good), "the unchanged save restores")
+
+
 func _missing_file() -> void:
 	var path := _path("missing")
 	var result := ShopSave.new(path).read_into(PastaBook.new(), SaleModel.FreeSale.new())
@@ -363,7 +504,12 @@ func _failed_write_after_retry_keeps_guard() -> void:
 	var newer := SaleModel.FreeSale.new()
 	newer.revenue = 700
 	var newer_text := JSON.stringify(
-		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+		{
+			"schema_version": ShopSave.SCHEMA_VERSION + 1,
+			"first_play_done": true,
+			"book": [],
+			"shop": newer.to_save()
+		}
 	)
 	var path := _path("retry_fails")
 	_write_text(path, "{not json")
@@ -473,7 +619,12 @@ func _restored_save_is_not_moved_aside() -> void:
 	var newer := SaleModel.FreeSale.new()
 	newer.revenue = 700
 	var newer_text := JSON.stringify(
-		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+		{
+			"schema_version": ShopSave.SCHEMA_VERSION + 1,
+			"first_play_done": true,
+			"book": [],
+			"shop": newer.to_save()
+		}
 	)
 	for restored_text: String in ["", newer_text]:
 		var path := _path("restored")
@@ -506,7 +657,12 @@ func _primary_save_after_blocked_backup_is_kept() -> void:
 	var newer := SaleModel.FreeSale.new()
 	newer.revenue = 700
 	var newer_text := JSON.stringify(
-		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+		{
+			"schema_version": ShopSave.SCHEMA_VERSION + 1,
+			"first_play_done": true,
+			"book": [],
+			"shop": newer.to_save()
+		}
 	)
 	for primary_text: String in ["", newer_text]:
 		var path := _path("primary_after_backup")
@@ -545,7 +701,12 @@ func _newer_schema_is_kept() -> void:
 	var sale := SaleModel.FreeSale.new()
 	sale.revenue = 700
 	var text := JSON.stringify(
-		{"schema_version": 2, "first_play_done": true, "book": [], "shop": sale.to_save()}
+		{
+			"schema_version": ShopSave.SCHEMA_VERSION + 1,
+			"first_play_done": true,
+			"book": [],
+			"shop": sale.to_save()
+		}
 	)
 	_write_text(path, text)
 	var store := ShopSave.new(path)
@@ -556,8 +717,8 @@ func _newer_schema_is_kept() -> void:
 	expect(store.write(false, PastaBook.new(), loaded), "the next write succeeds")
 	var fresh: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	expect(
-		fresh is Dictionary and fresh.get("schema_version") == 1.0,
-		"the next write creates a new version 1 file"
+		fresh is Dictionary and fresh.get("schema_version") == float(ShopSave.SCHEMA_VERSION),
+		"the next write creates a file of the current version"
 	)
 	expect(FileAccess.get_file_as_string(path + ".unreadable") == text, "the kept file is intact")
 	_remove(path)
@@ -593,28 +754,39 @@ func _bad_types() -> void:
 	orphan["bag_kind"] = "reorder"
 	expect(not sale.restore(orphan) and sale.revenue == 300, "a reorder without a product fails")
 	var reserved := source.to_save()
-	reserved["products"] = [{"name": " Lasagna", "bundle": {"die": 1, "length": 0.2}}]
+	reserved["products"] = [
+		{"buyer": 2, "last_sold": 1, "name": " Lasagna", "bundle": {"die": 1, "length": 0.2}}
+	]
 	reserved["extruder_owned"] = true
+	reserved["sale_sequence"] = 1
 	expect(not sale.restore(reserved) and sale.revenue == 300, "a book name as product fails")
 	var odd := source.to_save()
-	odd["products"] = [{"name": "x", "bundle": {"die": 7, "length": 0.2}}]
+	odd["sale_sequence"] = 1
+	odd["products"] = [
+		{"buyer": 2, "last_sold": 1, "name": "x", "bundle": {"die": 7, "length": 0.2}}
+	]
 	expect(not sale.restore(odd), "an unknown die fails")
-	odd["products"] = [{"name": "x", "piece": {"area": 1.0}}]
+	odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": {"area": 1.0}}]
 	expect(not sale.restore(odd), "a partial profile fails")
 	var piece := {"area": 0.001, "coverage": 1.0, "length": 0.05, "mean_thickness": 0.001}
 	for width: float in [0.0, -0.02]:
 		piece["width"] = width
-		odd["products"] = [{"name": "x", "piece": piece.duplicate()}]
+		odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": piece.duplicate()}]
 		expect(not sale.restore(odd), "a piece width of %s fails" % width)
 	piece["width"] = 0.02
 	piece["coverage"] = 1.5
-	odd["products"] = [{"name": "x", "piece": piece.duplicate()}]
+	odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": piece.duplicate()}]
 	expect(not sale.restore(odd), "a coverage above 1 fails")
-	odd["products"] = [{"name": "x", "bundle": {"die": 0, "length": 0.0}}]
+	odd["products"] = [
+		{"buyer": 2, "last_sold": 1, "name": "x", "bundle": {"die": 0, "length": 0.0}}
+	]
 	expect(not sale.restore(odd), "a zero bundle length fails")
 	var unowned := source.to_save()
-	unowned["products"] = [{"name": "x", "bundle": {"die": 0, "length": 0.2}}]
+	unowned["products"] = [
+		{"buyer": 2, "last_sold": 1, "name": "x", "bundle": {"die": 0, "length": 0.2}}
+	]
 	unowned["pending_reorder"] = true
+	unowned["sale_sequence"] = 1
 	expect(
 		not sale.restore(unowned) and sale.revenue == 300,
 		"a bundle product without the extruder fails"
@@ -624,7 +796,8 @@ func _bad_types() -> void:
 	expect(sale.restore(unowned), "a bundle product with the extruder restores")
 	sale.revenue = 300
 	piece["coverage"] = 1.0
-	odd["products"] = [{"name": "x", "piece": piece}]
+	odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": piece}]
+	odd["sale_sequence"] = 1
 	expect(sale.restore(odd), "a positive profile restores")
 	_remove(path)
 
@@ -635,7 +808,12 @@ func _save_put_back_during_write_is_kept() -> void:
 	var newer := SaleModel.FreeSale.new()
 	newer.revenue = 700
 	var newer_text := JSON.stringify(
-		{"schema_version": 2, "first_play_done": true, "book": [], "shop": newer.to_save()}
+		{
+			"schema_version": ShopSave.SCHEMA_VERSION + 1,
+			"first_play_done": true,
+			"book": [],
+			"shop": newer.to_save()
+		}
 	)
 	var path := _path("racing")
 	_write_text(path, "{not json")
