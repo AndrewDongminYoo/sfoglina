@@ -208,3 +208,9 @@ This replaces "A save failure must not stop play; log it with `push_warning` and
 - While the latest save attempt failed, for any reason, the screen shows "기록을 저장하지 못하고 있어요. 지금 게임을 끄면 이번 진행이 사라질 수 있어요." It stays until a later save succeeds. Play continues.
 - When an unreadable file could not be moved aside, each later save first tries the move again. If the move succeeds, the save proceeds; if not, the file is still not overwritten.
 - Out of scope: another program changing the save file while the game runs, such as a second game instance, a sync tool, or a hand-restored file. `ShopSave` refuses to move or overwrite a file at the save path that this session did not load, but it does not try to coordinate with other writers; there is no file lock and Godot has no atomic no-overwrite rename.
+
+## 2026-12-12 correction: save replace on Windows
+
+"A failed write leaves the previous primary file in place" is true on macOS and Linux only.
+On Windows a failed replace can leave only the copy at `<path>.bak`, which the next launch reads.
+The [Windows save replace design](2026-12-12-windows-save-replace-design.md) owns this rule.
