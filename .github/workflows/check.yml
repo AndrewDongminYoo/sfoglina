@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A newer run for the same pull request or branch replaces the older one, because the newer
+# commit contains everything the older run would check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   godot:
     runs-on: ubuntu-24.04
