@@ -491,7 +491,7 @@ func _buy_extruder() -> bool:
 	_extruder_rig.show()
 	_extruder_rig.sync(_extruder)
 	_audio.play_deliver()
-	_result.text = "압출기를 들여놓았어요. 압출기 보기를 눌러 면을 뽑아 보세요."
+	_result.text = "압출기를 들여놓았어요. 압출기 버튼을 눌러 면을 뽑아 보세요."
 	_save_shop()
 	_refresh_sale()
 	return true
