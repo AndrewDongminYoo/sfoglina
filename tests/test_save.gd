@@ -15,6 +15,9 @@ func run(_tree: SceneTree) -> void:
 	_missing_file()
 	_backup_recovers()
 	_backup_read_in_place()
+	_windows_failed_move_restores_save()
+	_windows_failed_restore_reads_backup()
+	_windows_write_after_failed_restore()
 	_failed_write_keeps_save()
 	_invalid_write_keeps_save()
 	_damaged_file()
@@ -398,6 +401,75 @@ func _backup_read_in_place() -> void:
 	)
 	expect(FileAccess.file_exists(path + ".bak"), "the copy stays")
 	DirAccess.remove_absolute(path)
+	_remove(path)
+
+
+## On Windows the failed move removed the primary file first. The copy is moved back.
+func _windows_failed_move_restores_save() -> void:
+	var path := _path("windows_move")
+	var sale := SaleModel.FreeSale.new()
+	sale.revenue = 50
+	var store := WindowsRenameSave.new(path)
+	expect(store.write(true, PastaBook.new(), sale), "fixture writes a save")
+	var before := FileAccess.get_file_as_string(path)
+	store.failed_moves = 1
+	sale.revenue = 90
+	expect(not store.write(true, PastaBook.new(), sale), "the failed move fails the write")
+	expect(store.saving_off, "a failed move turns saving off")
+	expect(FileAccess.get_file_as_string(path) == before, "the old save is the primary file again")
+	expect(not FileAccess.file_exists(path + ".bak"), "the copy was moved back")
+	var loaded := SaleModel.FreeSale.new()
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.revenue == 50, "the next launch loads the old save")
+	_remove(path)
+
+
+## On Windows the move and the move of the copy back both failed. The next launch reads .bak.
+func _windows_failed_restore_reads_backup() -> void:
+	var path := _path("windows_restore")
+	var sale := SaleModel.FreeSale.new()
+	sale.revenue = 50
+	var store := WindowsRenameSave.new(path)
+	expect(store.write(true, PastaBook.new(), sale), "fixture writes a save")
+	var before := FileAccess.get_file_as_string(path)
+	store.failed_moves = 2
+	sale.revenue = 90
+	expect(not store.write(true, PastaBook.new(), sale), "the failed move fails the write")
+	expect(not FileAccess.file_exists(path), "no primary file stays")
+	expect(FileAccess.get_file_as_string(path + ".bak") == before, "the copy holds the old save")
+	var loaded := SaleModel.FreeSale.new()
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.revenue == 50, "the next launch loads the old save")
+	expect(
+		FileAccess.get_file_as_string(path) == before and not FileAccess.file_exists(path + ".bak"),
+		"the copy becomes the primary file again"
+	)
+	_remove(path)
+
+
+## After both moves failed, a later write in the same session puts the new save in place. The
+## old copy at .bak is not read while a primary file exists, and the next write removes it.
+func _windows_write_after_failed_restore() -> void:
+	var path := _path("windows_later")
+	var sale := SaleModel.FreeSale.new()
+	sale.revenue = 50
+	var store := WindowsRenameSave.new(path)
+	expect(store.write(true, PastaBook.new(), sale), "fixture writes a save")
+	store.failed_moves = 2
+	sale.revenue = 90
+	expect(not store.write(true, PastaBook.new(), sale), "the failed move fails the write")
+	sale.revenue = 120
+	expect(store.write(true, PastaBook.new(), sale), "the next write works")
+	expect(not store.saving_off, "saving is on again")
+	var loaded := SaleModel.FreeSale.new()
+	var result := ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.revenue == 120, "the next launch loads the new save")
+	sale.revenue = 130
+	expect(store.write(true, PastaBook.new(), sale), "a write over the new save works")
+	expect(not FileAccess.file_exists(path + ".bak"), "the old copy is gone")
+	loaded = SaleModel.FreeSale.new()
+	result = ShopSave.new(path).read_into(PastaBook.new(), loaded)
+	expect(result.status == "ok" and loaded.revenue == 130, "the latest save loads")
 	_remove(path)
 
 
@@ -864,3 +936,20 @@ class UnopenableSave:
 		if closed:
 			return null
 		return super._read_file(source)
+
+
+## Renames in the order Godot uses on Windows (drivers/windows/dir_access_windows.cpp at
+## ed1daf0bf): a file at the target is removed first, then the file is moved. While
+## failed_moves is above 0, each move fails after the removal, as MoveFileW can.
+class WindowsRenameSave:
+	extends ShopSave
+
+	var failed_moves := 0
+
+	func _rename_file(source: String, target: String) -> Error:
+		if FileAccess.file_exists(target) and DirAccess.remove_absolute(target) != OK:
+			return FAILED
+		if failed_moves > 0:
+			failed_moves -= 1
+			return FAILED
+		return DirAccess.rename_absolute(source, target)

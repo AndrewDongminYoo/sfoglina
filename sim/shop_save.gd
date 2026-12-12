@@ -23,7 +23,8 @@ func _init(save_path: String) -> void:
 	path = save_path
 
 
-## Write a temporary file, read it back, then replace the save. A failure keeps the old file.
+## Write a temporary file, read it back, then replace the save. A failure keeps the old save at
+## the primary path or, on Windows, possibly only at .bak, which read_into() uses.
 func write(first_play_done: bool, book: PastaBook, sale: SaleModel.FreeSale) -> bool:
 	var text := (
 		JSON
@@ -72,8 +73,10 @@ func _replace(temporary: String) -> bool:
 		push_warning("Not writing %s: a save this session did not load is there" % path)
 		DirAccess.remove_absolute(temporary)
 		return false
-	# A copy of the old save stays at .bak until the new file is in place. The primary file
-	# is never moved away, and read_into() uses the copy if a crash leaves no primary file.
+	# A copy of the old save stays at .bak until the new file is in place. On macOS and Linux
+	# the move replaces the primary file in one step. On Windows, Godot removes the primary
+	# file before the move, so a failed move leaves no primary file: the copy is moved back,
+	# and read_into() uses the copy if that also fails or the game stops between the steps.
 	var backup := path + ".bak"
 	var had_save := FileAccess.file_exists(path)
 	if had_save:
@@ -81,11 +84,11 @@ func _replace(temporary: String) -> bool:
 		if copied != OK:
 			push_warning("Cannot copy %s to %s: %s" % [path, backup, error_string(copied)])
 			return false
-	var renamed := DirAccess.rename_absolute(temporary, path)
+	var renamed := _rename_file(temporary, path)
 	if renamed != OK:
 		push_warning("Cannot move %s to %s: %s" % [temporary, path, error_string(renamed)])
 		if had_save and not FileAccess.file_exists(path):
-			DirAccess.rename_absolute(backup, path)
+			_rename_file(backup, path)
 		return false
 	if had_save:
 		DirAccess.remove_absolute(backup)
@@ -144,7 +147,7 @@ func read_into(book: PastaBook, sale: SaleModel.FreeSale) -> Dictionary:
 	var backup := path + ".bak"
 	var source := path
 	if not FileAccess.file_exists(path) and FileAccess.file_exists(backup):
-		var recovered := DirAccess.rename_absolute(backup, path)
+		var recovered := _rename_file(backup, path)
 		if recovered != OK:
 			# The copy is read where it is, so a failed move does not lose the save.
 			push_warning("Cannot move %s to %s: %s" % [backup, path, error_string(recovered)])
@@ -175,6 +178,11 @@ func _read_file(source: String) -> Variant:
 		push_warning("Cannot open %s: %s" % [source, error_string(FileAccess.get_open_error())])
 		return null
 	return file.get_as_text()
+
+
+## Every rename in this class. Tests override it to simulate the order Godot uses on Windows.
+func _rename_file(source: String, target: String) -> Error:
+	return DirAccess.rename_absolute(source, target)
 
 
 ## The parsed save when read_into() would load the text, or an empty Dictionary.
@@ -229,7 +237,7 @@ func _keep_unreadable(source: String, text: String, text_known := true) -> bool:
 	while FileAccess.file_exists(target):
 		number += 1
 		target = "%s.unreadable.%d" % [path, number]
-	var renamed := DirAccess.rename_absolute(source, target)
+	var renamed := _rename_file(source, target)
 	if renamed != OK:
 		_blocked_source = source
 		_blocked_text = text
