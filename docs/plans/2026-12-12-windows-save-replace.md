@@ -58,7 +58,7 @@ Replace `DirAccess.rename_absolute(` with `_rename_file(` at these four sites, a
 - [ ] **Step 2: Confirm no direct rename stays**
 
 ```bash
-rg -n "rename_absolute" /Users/dongminyu/Development/01_personal/sfoglina/sim/shop_save.gd
+rg -n "rename_absolute" sim/shop_save.gd
 ```
 
 Expected: one line, inside `_rename_file()`.
@@ -190,7 +190,7 @@ If a test does not fail for its change, the test does not check that behavior: f
 Confirm the undo:
 
 ```bash
-git -C /Users/dongminyu/Development/01_personal/sfoglina diff --stat -- sim/shop_save.gd
+git diff --stat -- sim/shop_save.gd
 ```
 
 Expected: only the Task 1 change.
