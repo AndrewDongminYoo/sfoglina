@@ -4,6 +4,7 @@ Sfoglina is a Godot 4.7.2 game about making fresh pasta by hand.
 The product brief is `PRODUCT.md`.
 The first sale is described in `docs/specs/2026-12-01-anonymous-bag-sale-design.md`; experiment 1 remains the comparison tool.
 The first two orders are described in `docs/specs/2026-12-02-first-sale-guidance-design.md`.
+The extruder and long pasta are described in `docs/specs/2026-12-05-extruder-long-pasta-design.md`.
 The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
 Returning customers and customer rotation are described in `docs/specs/2026-12-07-returning-customers-design.md`.
 
@@ -14,6 +15,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh all
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh book
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh entry
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh extruder
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
@@ -27,13 +29,14 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh r
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh workshop_props
+BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh pasta_extruder
 trunk check
 ```
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
 `check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`, and CI runs it on Linux with the pinned Godot version.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
-`build_assets.sh` rebuilds the pasta machine by default and rebuilds the workbench and knife with the `workshop_props` target.
+`build_assets.sh` rebuilds the pasta machine by default, the workbench and knife with the `workshop_props` target, and the extruder with the `pasta_extruder` target.
 The scripts in `tools/blender/` generate the checked-in GLBs with the version pinned in `.blender-version` so CI can import them without Blender.
 Keep the worktop at the cutting plane and the knife tip at its local origin when editing the models.
 The Play counter uses transparent customer and bag textures in `assets/`, generated from the roller view's lighting reference.
@@ -74,6 +77,10 @@ See the [named product design](docs/specs/2026-12-03-named-product-reorder-desig
 The counter shows the bag weight and the sale accounts.
 Use 새 반죽 꺼내기 to load another lump while keeping cuts already on the bench.
 Use 작업대 보기 to reach cuts while another sheet is at the rollers, then 롤러 보기 to return.
+In free sale, 압출기 구매 buys the extruder once the sale revenue reaches 1500; then 압출기 switches to the extruder view.
+There, choose 스파게티 or 링귀니 while the feed is stopped and no strands hang, add dough with 반죽 넣기, start and stop the feed with 압출 시작, and cut a bundle with 면 끊기 (Space).
+Strands left hanging too long tangle, and the feed stops by itself.
+Cut bundles rest on the bench and are packed, named, and sold like cut pieces, but one bag holds either sheet pieces or bundles; the extruder design owns the bundle rules.
 The workbench view keeps the roller in frame, and the customer counter stays in place across views and orders.
 The ready bag gets a SFOGLINA sticker when the delivery button becomes available.
 The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
