@@ -7,6 +7,7 @@ The first two orders are described in `docs/specs/2026-12-02-first-sale-guidance
 The extruder and long pasta are described in `docs/specs/2026-12-05-extruder-long-pasta-design.md`.
 The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
 Returning customers and customer rotation are described in `docs/specs/2026-12-07-returning-customers-design.md`.
+The second book chapter and the tools that the book opens are described in `docs/specs/2026-12-12-cutting-tools-design.md`.
 
 ## Commands
 
@@ -69,8 +70,11 @@ Where a nameable bag would come, a customer sometimes comes back instead for the
 Customers rotate through three faces, a new customer is never the one just served, and a reorder or a return is made by the product's buyer.
 A product name equal to a book entry, such as 파파르델레, is refused.
 In free sale, 레시피북 opens the recipe book over the workbench; bench input waits until it is closed.
-The book is an open hardcover spread: the left page lists every form in slots with the progress, and the right page shows the selected form; click a slot to open it.
+The book is an open hardcover spread: the left page lists the forms of one chapter in slots with the progress, and the right page shows the selected form; click a slot to open it.
 A recorded form shows its illustration and a red seal; a form not yet recorded shows a brown silhouette in a dashed slot.
+Filled groups of forms open tools: `PastaBook` derives them from the recorded forms, and the save does not store them.
+The multi-wheel cutter and the pinking wheel have no controls yet, and customers do not recognize the chapter 2 forms yet.
+When the pinking wheel opens, 다음 on the last chapter 1 form turns to the chapter 2 spread (파르팔레, 라자녜 리체, 레지네테); before that, the book shows no sign of chapter 2.
 The book art, illustrations, and silhouettes are in `assets/recipe_book/`, and the Nanum Myeongjo fonts (OFL) are in `assets/fonts/`.
 A form is recorded when a customer recognizes it at delivery, and the first lasagna order records lasagna.
 See the [named product design](docs/specs/2026-12-03-named-product-reorder-design.md) for the bag rules and exact order sequence.

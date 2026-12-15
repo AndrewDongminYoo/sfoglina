@@ -3,9 +3,13 @@ extends RefCounted
 
 ## One versioned JSON document that keeps the book and the shop between launches.
 
-## Version 2 adds customers, the sale order, and the requested product. Version 1 still loads.
-const SCHEMA_VERSION := 2
+## Version 2 adds customers, the sale order, and the requested product. Version 3 adds the
+## chapter 2 forms to the book. Versions 1 and 2 still load; only version 1 uses the legacy
+## sale layout.
+const SCHEMA_VERSION := 3
 const LEGACY_SCHEMA_VERSION := 1
+## JSON reads numbers as floats.
+const READABLE_VERSIONS: Array[float] = [1.0, 2.0, 3.0]
 const UNREADABLE_LINE := "저장된 기록을 읽지 못해 새로 시작해요."
 
 var path: String
@@ -206,10 +210,7 @@ static func _parse(text: String) -> Dictionary:
 	if not (
 		data is Dictionary
 		and data.get("schema_version") is float
-		and (
-			data["schema_version"] == SCHEMA_VERSION
-			or data["schema_version"] == LEGACY_SCHEMA_VERSION
-		)
+		and READABLE_VERSIONS.has(data["schema_version"])
 		and data.get("first_play_done") is bool
 		and data.get("book") is Array
 		and data.get("shop") is Dictionary

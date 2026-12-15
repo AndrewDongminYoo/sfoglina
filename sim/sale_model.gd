@@ -706,7 +706,9 @@ class FreeSale:
 		var saved_name: Variant = entry.get("name")
 		if not saved_name is String or normalized_name(saved_name).is_empty():
 			return null
-		if PastaBook.is_reserved_name(saved_name):
+		# Chapter 2 names were free before version 3, so a product can already have one. A save
+		# of any version can hold such a product, because write() reads its output back here.
+		if PastaBook.is_reserved_name(saved_name, PastaBook.CHAPTER_ONE):
 			return null
 		var piece: Variant = entry.get("piece")
 		var bundle: Variant = entry.get("bundle")

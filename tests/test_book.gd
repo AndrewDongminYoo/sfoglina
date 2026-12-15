@@ -1,6 +1,9 @@
 extends "res://tests/harness.gd"
 
 const Play := preload("res://scenes/play.gd")
+const CHAPTER_TWO_NAMES := [
+	"파르팔레", "라자녜 리체", "라자녜리체", "레지네테", "Farfalle", "Lasagne Ricce", "REGINETTE"
+]
 
 
 func run(tree: SceneTree) -> void:
@@ -8,6 +11,7 @@ func run(tree: SceneTree) -> void:
 	_recording()
 	_notes_match_recognizer()
 	_reserved_names()
+	_tools_open_from_records()
 	await _no_save_path_touches_no_file(tree)
 	await _records_on_recognition(tree)
 	await _restart_in_free_sale(tree)
@@ -15,6 +19,8 @@ func run(tree: SceneTree) -> void:
 	await _blocked_save_notice(tree)
 	await _book_blocks_bench_input(tree)
 	await _book_stops_extruder_motor(tree)
+	await _chapter_two_hidden(tree)
+	await _chapter_two_spread(tree)
 	await _book_fits(tree)
 
 
@@ -54,16 +60,59 @@ func _notes_match_recognizer() -> void:
 	var linguine := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.LINGUINE, 0.22, 5.0)
 	expect(SaleModel.recognize_bundle(spaghetti) == "spaghetti", "spaghetti note")
 	expect(SaleModel.recognize_bundle(linguine) == "linguine", "linguine note")
-	expect(PastaBook.NOTES.size() == 5 and PastaBook.FORMS.size() == 5, "five entries with notes")
+	# No recognizer reads edges or the pinch yet. The size of each chapter 2 reading must match
+	# its basic form, and the farfalle limits come from the cutting tools design.
+	expect(SaleModel.recognize_pasta(_sheet(0.07, 0.20, 0.0006)) == "lasagna", "ricce note size")
+	expect(
+		SaleModel.recognize_pasta(_sheet(0.010, 0.20, 0.0006)) == "tagliatelle",
+		"reginette note size"
+	)
+	var thumb := 0.022
+	expect(thumb >= 0.020 and thumb <= 0.025, "farfalle note width")
+	expect(thumb * 2 >= 0.040 and thumb * 2 <= 0.050, "farfalle note length")
+	for form: String in ["lasagne_ricce", "reginette"]:
+		expect(PastaBook.NOTES[form].contains("긴 두 변을 모두 물결"), "%s edges" % form)
+	expect(PastaBook.NOTES["farfalle"].contains("짧은 두 변은 물결"), "farfalle edges")
+	expect(PastaBook.NOTES.size() == 8 and PastaBook.FORMS.size() == 8, "eight entries with notes")
+	expect(
+		(
+			PastaBook.FORMS.slice(0, 5) == PastaBook.CHAPTER_ONE
+			and PastaBook.FORMS.slice(5) == ["farfalle", "lasagne_ricce", "reginette"]
+		),
+		"chapter 2 follows chapter 1"
+	)
 	for form in PastaBook.FORMS:
 		expect(PastaBook.NAMES.has(form) and PastaBook.NOTES.has(form), "entry for %s" % form)
 
 
 func _reserved_names() -> void:
-	for name in ["파파르델레", " Pappardelle ", "파파 르델레", "LASAGNA", "링귀니"]:
+	for name in ["파파르델레", " Pappardelle ", "파파 르델레", "LASAGNA", "링귀니"] + CHAPTER_TWO_NAMES:
 		expect(PastaBook.is_reserved_name(name), "reserved: %s" % name)
 	for name in ["일요일 파파르델레", "Sunday ribbon", ""]:
 		expect(not PastaBook.is_reserved_name(name), "allowed: %s" % name)
+
+
+func _tools_open_from_records() -> void:
+	var cut := ["lasagna", "tagliatelle", "pappardelle"]
+	var five := cut + ["spaghetti", "linguine"]
+	# Records, multi-wheel cutter, pinking wheel.
+	var cases := [[[], false, false], [cut, true, false], [five, true, true]]
+	for form: String in five:
+		var others := five.filter(func(other: String) -> bool: return other != form)
+		cases.append([others, not cut.has(form), false])
+	for pair: Array in [[0, 1], [0, 2], [1, 2]]:
+		cases.append([[cut[pair[0]], cut[pair[1]]], false, false])
+	for case: Array in cases:
+		var path := _path("tools")
+		var saved := PastaBook.new()
+		expect(saved.restore(case[0]), "fixture records %s" % [case[0]])
+		_write_save(path, SaleModel.FreeSale.new(), saved)
+		var book := PastaBook.new()
+		ShopSave.new(path).read_into(book, SaleModel.FreeSale.new())
+		expect(book.multi_wheel_cutter_open() == case[1], "cutter after %s" % [case[0]])
+		expect(book.pinking_wheel_open() == case[2], "pinking wheel after %s" % [case[0]])
+		expect(book.shown_forms().size() == (8 if case[2] else 5), "forms after %s" % [case[0]])
+		_remove(path)
 
 
 func _path(label: String) -> String:
@@ -492,6 +541,109 @@ func _book_pages(panel: PastaBookPanel, scene: Play) -> void:
 	expect(not panel.locked.visible, "the locked line goes with the extruder")
 
 
+func _open_book(tree: SceneTree, forms: Array, path: String) -> Play:
+	var book := PastaBook.new()
+	expect(book.restore(forms), "fixture records the forms")
+	_write_save(path, SaleModel.FreeSale.new(), book)
+	var scene := _scene(tree, path)
+	scene._book_button.pressed.emit()
+	return scene
+
+
+## Every text and texture the player can see in the book.
+func _visible_content(root: Node) -> Array:
+	var content := []
+	for child in root.find_children("*", "Control", true, false):
+		if (child as Control).is_visible_in_tree():
+			if child is Label or child is Button:
+				content.append(child.text)
+			if child is TextureRect:
+				content.append(child.texture)
+	return content
+
+
+func _chapter_two_hidden(tree: SceneTree) -> void:
+	var path := _path("hidden")
+	var scene := _open_book(tree, ["lasagna", "tagliatelle", "pappardelle", "spaghetti"], path)
+	var panel := scene._book_panel
+	for index in 8:
+		panel.select(index)
+		var content := _visible_content(panel)
+		expect(content.has(PastaBook.NAMES[panel.slots[panel.page].form]), "the open form shows")
+		for form in PastaBook.CHAPTER_TWO:
+			expect(
+				not (
+					content.has(PastaBook.NAMES[form])
+					or content.has(PastaBookPanel.SILHOUETTES[form])
+					or content.has(PastaBookPanel.ILLUSTRATIONS[form])
+				),
+				"page %d does not show %s" % [index, form]
+			)
+		expect(not content.has("가장자리가 물결치는 면"), "page %d has no chapter 2 group" % index)
+	expect(panel.page == 4 and panel._next.disabled, "the book ends at linguine")
+	expect(
+		(
+			panel.progress_label.text == "4 / 5"
+			and panel.progress.max_value == 5
+			and panel._page_label.text == "5 / 5"
+		),
+		"the counts cover chapter 1 only"
+	)
+	await _close(scene, tree)
+	_remove(path)
+
+
+func _chapter_two_spread(tree: SceneTree) -> void:
+	var path := _path("spread")
+	var scene := _open_book(tree, PastaBook.CHAPTER_ONE + ["reginette"], path)
+	var panel := scene._book_panel
+	panel.select(4)
+	var close_button := panel.find_child("CloseBook", true, false) as Button
+	expect(not panel._next.disabled, "다음 is enabled on linguine")
+	expect(
+		panel._previous.find_next_valid_focus() == panel._next, "Tab reaches 다음 on the last form"
+	)
+	panel._next.grab_focus()
+	panel._next.pressed.emit()
+	expect(panel.title.text == "파르팔레", "다음 turns to the chapter 2 spread")
+	expect(panel._next.has_focus(), "the focus stays on 다음 across the spreads")
+	expect(panel.progress_label.text == "6 / 8" and panel._page_label.text == "6 / 8", "counts")
+	var shown := panel.slots.filter(func(s: Button) -> bool: return s.is_visible_in_tree())
+	expect(
+		shown.map(func(s: Button) -> String: return s.form) == PastaBook.CHAPTER_TWO,
+		"the spread shows the three forms"
+	)
+	expect(panel.picture.texture == PastaBookPanel.SILHOUETTES["farfalle"], "silhouette")
+	panel.slots[7].pressed.emit()
+	expect(
+		(
+			panel.title.text == "레지네테"
+			and panel.picture.texture == PastaBookPanel.ILLUSTRATIONS["reginette"]
+			and panel.slots[7].selected
+			and panel.slots[7].recorded
+			and not panel.slots[6].recorded
+		),
+		"a slot opens a recorded chapter 2 form with its illustration"
+	)
+	expect(panel._next.disabled and close_button.has_focus(), "the book ends at reginette")
+	expect(
+		close_button.find_next_valid_focus() == panel._previous, "Tab reaches 이전 on the last page"
+	)
+	for _i in 3:
+		panel._previous.pressed.emit()
+	expect(panel.title.text == "링귀니", "이전 goes back to chapter 1")
+	expect(
+		panel.slots[0].is_visible_in_tree() and not panel.slots[5].is_visible_in_tree(),
+		"the left page goes back to chapter 1"
+	)
+	panel.select(6)
+	panel.close_book()
+	scene._book_button.pressed.emit()
+	expect(panel.page == 0 and panel.slots[0].is_visible_in_tree(), "the book reopens at lasagna")
+	await _close(scene, tree)
+	_remove(path)
+
+
 func _book_fits(tree: SceneTree) -> void:
 	tree.root.size = Vector2i(900, 600)
 	var scene := _scene(tree)
@@ -501,6 +653,21 @@ func _book_fits(tree: SceneTree) -> void:
 	var page := scene._book_panel.get_child(0).get_child(0) as Control
 	expect(view.encloses(scene._book_panel.get_global_rect()), "the book covers the safe area")
 	expect(page != null and view.encloses(page.get_global_rect()), "the page fits 900×600")
+	for form in PastaBook.CHAPTER_ONE:
+		scene._book.record(form)
+	scene._book_panel.show_book(scene._book, false)
+	for index in PastaBook.FORMS.size():
+		scene._book_panel.select(index)
+		await tree.process_frame
+		await tree.process_frame
+		var panel := scene._book_panel
+		var area := page.get_global_rect()
+		var bottom := area.position.y + area.size.y * (0.115 + 0.72) + 1.0
+		for control: Control in [panel.title, panel.note, panel._previous, panel._next]:
+			expect(
+				control.get_global_rect().end.y <= bottom,
+				"%s stays on the page of %s" % [control, PastaBook.FORMS[index]]
+			)
 	await _close(scene, tree)
 	for root_size in [Vector2i(1280, 720), Vector2i(900, 600)]:
 		await _column_fits(tree, root_size)
