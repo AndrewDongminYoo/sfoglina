@@ -1,0 +1,13 @@
+version: "0.2"
+# A local config replaces the one that the quality-configs plugin exports, so import it here.
+# Keep the tag equal to the quality-configs ref in .trunk/trunk.yaml.
+import:
+  - https://raw.githubusercontent.com/AndrewDongminYoo/quality-configs/v0.16.0/configs/cspell.config.yaml
+ignorePaths:
+  # Godot-generated import metadata; it carries random UID tokens.
+  - "**/*.import"
+words:
+  - farfalle
+  - pappardelle
+  - reginette
+  - ricce
