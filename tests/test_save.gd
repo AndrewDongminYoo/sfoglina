@@ -10,6 +10,7 @@ func run(_tree: SceneTree) -> void:
 	_restores_delivered_bag()
 	_restores_undelivered_return()
 	_legacy_save_loads()
+	_older_versions_upgrade()
 	_bad_cycles()
 	_delivered_save_rolls_on_load()
 	_missing_file()
@@ -291,6 +292,46 @@ func _legacy_save_loads() -> void:
 	var refused := SaleModel.FreeSale.new()
 	expect(not refused.restore(shop, true), "a version 1 save has no returning customer")
 	_remove(path)
+
+
+## Literal version numbers keep these files what an older build wrote. 레지네테 was a free name then.
+func _older_versions_upgrade() -> void:
+	for version: int in [1, 2]:
+		var path := _path("version_%d" % version)
+		var sale := SaleModel.FreeSale.new()
+		sale.buy_dough()
+		expect(_fill(sale, "리본") and sale.next_customer(), "fixture names a product")
+		var shop := sale.to_save()
+		var entry: Dictionary = shop["products"][0]
+		entry["name"] = "레지네테"
+		var kept := _through_json(shop)
+		if version == 1:
+			kept["customer"] = 1.0  # The portrait a version 1 build showed for this customer.
+			for key in ["customer", "requested", "sale_sequence"]:
+				shop.erase(key)
+			entry.erase("buyer")
+			entry.erase("last_sold")
+		var forms := ["lasagna", "tagliatelle", "pappardelle"]
+		var old := {"schema_version": version, "first_play_done": true, "book": forms, "shop": shop}
+		_write_text(path, JSON.stringify(old, "", true, true))
+		# The second pass loads the version 3 file that the first pass wrote.
+		for step in ["version %d" % version, "version %d written again" % version]:
+			var book := PastaBook.new()
+			var loaded := SaleModel.FreeSale.new()
+			var store := ShopSave.new(path)
+			var status: String = store.read_into(book, loaded).status
+			expect(status == "ok", "%s loads" % step)
+			if status != "ok":
+				break
+			expect(book.recorded_forms() == forms, "%s keeps the book" % step)
+			expect(book.multi_wheel_cutter_open(), "%s opens the cutter" % step)
+			expect(not book.pinking_wheel_open(), "%s keeps the pinking wheel closed" % step)
+			expect(_through_json(loaded.to_save()) == kept, "%s keeps the shop" % step)
+			expect(store.write(true, book, loaded), "%s can be written" % step)
+			var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
+			expect(data["schema_version"] == 3.0, "%s becomes version 3" % step)
+			expect(data["shop"]["products"][0]["name"] == "레지네테", "%s keeps the name" % step)
+		_remove(path)
 
 
 ## A save made right after a delivery picks the next customer on load with the game's roll,

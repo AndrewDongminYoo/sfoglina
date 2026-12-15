@@ -2,7 +2,8 @@ class_name PastaBookPanel
 extends PanelContainer
 
 ## The recipe book over the workbench, drawn as an open hardcover book.
-## The left page lists every form in slots; the right page shows the selected form.
+## The left page lists the forms of one chapter in slots; the right page shows the selected form.
+## Turning past the last form of chapter 1 opens the chapter 2 spread, once the book shows it.
 ## A recorded form shows its illustration and a seal; a form not yet recorded shows a silhouette.
 ## It covers the screen and stops the mouse, so bench input does not reach the scene.
 ## While it is open it keeps the keyboard focus, so Tab cannot reach the buttons behind it.
@@ -13,16 +14,22 @@ const BOOK := preload("res://assets/recipe_book/book_spread.png")
 const FONT := preload("res://assets/fonts/NanumMyeongjo-Regular.ttf")
 const FONT_BOLD := preload("res://assets/fonts/NanumMyeongjo-Bold.ttf")
 const ILLUSTRATIONS := {
+	"farfalle": preload("res://assets/recipe_book/farfalle.png"),
 	"lasagna": preload("res://assets/recipe_book/lasagna.png"),
+	"lasagne_ricce": preload("res://assets/recipe_book/lasagne_ricce.png"),
 	"linguine": preload("res://assets/recipe_book/linguine.png"),
 	"pappardelle": preload("res://assets/recipe_book/pappardelle.png"),
+	"reginette": preload("res://assets/recipe_book/reginette.png"),
 	"spaghetti": preload("res://assets/recipe_book/spaghetti.png"),
 	"tagliatelle": preload("res://assets/recipe_book/tagliatelle.png"),
 }
 const SILHOUETTES := {
+	"farfalle": preload("res://assets/recipe_book/farfalle_silhouette.png"),
 	"lasagna": preload("res://assets/recipe_book/lasagna_silhouette.png"),
+	"lasagne_ricce": preload("res://assets/recipe_book/lasagne_ricce_silhouette.png"),
 	"linguine": preload("res://assets/recipe_book/linguine_silhouette.png"),
 	"pappardelle": preload("res://assets/recipe_book/pappardelle_silhouette.png"),
+	"reginette": preload("res://assets/recipe_book/reginette_silhouette.png"),
 	"spaghetti": preload("res://assets/recipe_book/spaghetti_silhouette.png"),
 	"tagliatelle": preload("res://assets/recipe_book/tagliatelle_silhouette.png"),
 }
@@ -36,6 +43,14 @@ const SEAL_TEXT := Color("f7d9b0")
 const BUTTON_TEXT := Color("f3dcb0")
 const RECORDED_LINE := "손님이 알아봤어요"
 const UNRECORDED_LINE := "아직 손님이 알아보지 못했어요"
+## The slot groups of each chapter's spread: a label and its forms.
+const CHAPTER_GROUPS := [
+	[
+		["손으로 써는 면", PastaBook.CUT_FORMS],
+		["압출기로 뽑는 면", PastaBook.EXTRUDED],
+	],
+	[["가장자리가 물결치는 면", PastaBook.CHAPTER_TWO]],
+]
 
 var page := 0
 var picture := TextureRect.new()
@@ -48,7 +63,8 @@ var unknown := Label.new()
 var progress := ProgressBar.new()
 var progress_label := Label.new()
 var slots: Array[RecipeSlot] = []
-var _book: PastaBook
+var _chapters: Array[VBoxContainer] = []
+var _book := PastaBook.new()
 var _extruder_owned := false
 var _previous := Button.new()
 var _next := Button.new()
@@ -100,17 +116,15 @@ func show_book(book: PastaBook, extruder_owned: bool) -> void:
 
 
 func next_page() -> void:
-	page = mini(page + 1, PastaBook.FORMS.size() - 1)
-	_show_page()
+	select(page + 1)
 
 
 func previous_page() -> void:
-	page = maxi(page - 1, 0)
-	_show_page()
+	select(page - 1)
 
 
 func select(index: int) -> void:
-	page = clampi(index, 0, PastaBook.FORMS.size() - 1)
+	page = clampi(index, 0, _book.shown_forms().size() - 1)
 	_show_page()
 
 
@@ -153,7 +167,6 @@ func _left_page() -> Control:
 	caption.add_theme_font_size_override("font_size", 13)
 	row.add_child(caption)
 	progress.show_percentage = false
-	progress.max_value = PastaBook.FORMS.size()
 	progress.custom_minimum_size.y = 8
 	progress.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	progress.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -164,7 +177,17 @@ func _left_page() -> Control:
 	progress_label.add_theme_font_size_override("font_size", 13)
 	row.add_child(progress_label)
 	column.add_child(row)
-	for group in [["손으로 써는 면", 0, 3], ["압출기로 뽑는 면", 3, 5]]:
+	for groups: Array in CHAPTER_GROUPS:
+		var chapter := _chapter_slots(groups)
+		_chapters.append(chapter)
+		column.add_child(chapter)
+	return column
+
+
+func _chapter_slots(groups: Array) -> VBoxContainer:
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 6)
+	for group: Array in groups:
 		var label := Label.new()
 		label.text = group[0]
 		label.add_theme_color_override("font_color", INK_FADED)
@@ -174,9 +197,9 @@ func _left_page() -> Control:
 		grid.columns = 3
 		grid.add_theme_constant_override("h_separation", 10)
 		grid.add_theme_constant_override("v_separation", 10)
-		for index in range(group[1], group[2]):
-			var slot := RecipeSlot.new(PastaBook.FORMS[index])
-			slot.pressed.connect(select.bind(index))
+		for form: String in group[1]:
+			var slot := RecipeSlot.new(form)
+			slot.pressed.connect(select.bind(PastaBook.FORMS.find(form)))
 			slots.append(slot)
 			grid.add_child(slot)
 		column.add_child(grid)
@@ -253,8 +276,9 @@ func _right_page() -> Control:
 
 
 func _show_page() -> void:
-	var form := PastaBook.FORMS[page]
-	var recorded := _book != null and _book.is_recorded(form)
+	var forms := _book.shown_forms()
+	var form := forms[page]
+	var recorded := _book.is_recorded(form)
 	title.text = PastaBook.NAMES[form]
 	note.text = PastaBook.NOTES[form]
 	# The note is the player's guide to an unrecorded form, so it keeps full ink in both states.
@@ -265,18 +289,20 @@ func _show_page() -> void:
 	picture.texture = ILLUSTRATIONS[form] if recorded else SILHOUETTES[form]
 	seal.visible = recorded
 	unknown.visible = not recorded
-	var count := 0
+	_chapters[0].visible = PastaBook.CHAPTER_ONE.has(form)
+	_chapters[1].visible = PastaBook.CHAPTER_TWO.has(form)
 	for index in slots.size():
-		var slot_form := PastaBook.FORMS[index]
-		var slot_recorded := _book != null and _book.is_recorded(slot_form)
+		var slot_form := slots[index].form
+		var slot_recorded := _book.is_recorded(slot_form)
 		var slot_locked := PastaBook.EXTRUDED.has(slot_form) and not _extruder_owned
 		slots[index].show_state(slot_recorded, slot_locked, index == page)
-		count += 1 if slot_recorded else 0
+	var count := forms.filter(_book.is_recorded).size()
+	progress.max_value = forms.size()
 	progress.value = count
-	progress_label.text = "%d / %d" % [count, PastaBook.FORMS.size()]
-	_page_label.text = "%d / %d" % [page + 1, PastaBook.FORMS.size()]
+	progress_label.text = "%d / %d" % [count, forms.size()]
+	_page_label.text = "%d / %d" % [page + 1, forms.size()]
 	_previous.disabled = page == 0
-	_next.disabled = page == PastaBook.FORMS.size() - 1
+	_next.disabled = page == forms.size() - 1
 	_link_focus()
 
 
