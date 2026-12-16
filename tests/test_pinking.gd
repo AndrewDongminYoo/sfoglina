@@ -24,7 +24,7 @@ func run(tree: SceneTree) -> void:
 	_folds_and_rolls()
 	_same_size_as_a_knife_cut()
 	_wheel_faces_point_out()
-	_basic_forms_keep_their_names()
+	_wavy_long_sides_name_the_form()
 	_reaction_line()
 	_reorder_compares_edges()
 	_turned_and_square_copies()
@@ -34,6 +34,7 @@ func run(tree: SceneTree) -> void:
 	_save_keeps_the_edges()
 	_bad_edge_data()
 	await _wheel_opens_with_chapter_one(tree)
+	await _wavy_forms_are_recorded(tree)
 	await _one_tool_in_hand(tree)
 	await _bench_view_puts_tools_down(tree)
 	await _wheel_cuts_by_input(tree)
@@ -184,11 +185,62 @@ func _wheel_faces_point_out() -> void:
 	expect(hidden == 0, "%d triangles of the disc are culled from outside" % hidden)
 
 
-func _basic_forms_keep_their_names() -> void:
-	for case: Array in [[2, "tagliatelle"], [5, "pappardelle"], [15, "lasagna"]]:
-		for wavy: Array in [STRAIGHT, LONG_WAVY, [1, 1, 0, 0], ALL_WAVY]:
-			var shape := SaleModel.recognize_pasta(_sheet(case[0], 42, wavy))
-			expect(shape == case[1], "%s with sides %s is %s" % [case[1], wavy, shape])
+## Columns, the basic form, and the form with both long sides wavy.
+func _wavy_long_sides_name_the_form() -> void:
+	for case: Array in [
+		[2, "tagliatelle", "reginette"],
+		[5, "pappardelle", "pappardelle"],
+		[15, "lasagna", "lasagne_ricce"],
+	]:
+		for wavy: Array in [
+			STRAIGHT, LONG_WAVY, ALL_WAVY, [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [1, 1, 1, 0]
+		]:
+			var expected: String = case[2] if wavy[2] + wavy[3] == 2 else case[1]
+			var sheet := _sheet(case[0], 42, wavy)
+			var shape := SaleModel.recognize_pasta(sheet)
+			expect(shape == expected, "%s with sides %s is %s" % [case[1], wavy, shape])
+			expect(sheet.turn(1.0), "fixture turns")
+			expect(SaleModel.recognize_pasta(sheet) == expected, "and the same when turned")
+	var order := SaleModel.assess(_sheet(15, 42, LONG_WAVY))
+	expect(order.accepted and order.shape == "lasagne_ricce", "the lasagna order takes it too")
+	var thick := _sheet(2, 42, LONG_WAVY)
+	thick.thickness.fill(0.0013)
+	var short := _sheet(15, 30, LONG_WAVY)
+	for sheet: SheetModel in [thick, short]:
+		expect(SaleModel.recognize_pasta(sheet) == "", "the limits of the basic form still hold")
+
+
+## Cut each form with the wheel, sell it, and find it in the book and in the save.
+func _wavy_forms_are_recorded(tree: SceneTree) -> void:
+	var path := _path("forms")
+	var scene := _scene(tree, PastaBook.CHAPTER_ONE, path)
+	for case: Array in [["reginette", 2], ["lasagne_ricce", 15]]:
+		var form: String = case[0]
+		while scene._free_sale.packed_grams < SaleModel.FreeSale.MINIMUM_GRAMS:
+			var cut: SheetModel = _sheet(19, 42).cut_along(2, true)[1].cut_along(case[1], true)[0]
+			if not scene._free_sale.pack(cut):
+				break
+		expect(scene._deliver(), "%s sells" % form)
+		expect(
+			scene._result.text.contains(SaleCopy.discovery_line(form)),
+			"the delivery records %s" % form
+		)
+		var said := SaleCopy.free_order(scene._free_sale)
+		expect(said.begins_with(SaleCopy.SHAPE_REACTIONS[form]), "the customer names %s" % form)
+		expect(said.count(SaleCopy.WAVY_REACTION) == 1, "and says the line about the edge")
+		scene._start_next_order()
+	await _close(scene, tree)
+	var book := PastaBook.new()
+	ShopSave.new(path).read_into(book, SaleModel.FreeSale.new())
+	expect(
+		book.recorded_forms() == PastaBook.CHAPTER_ONE + ["lasagne_ricce", "reginette"],
+		"the save keeps both forms"
+	)
+	_remove(path)
+	# A bag of one form only is recognized, as for the basic forms.
+	var mixed := SaleModel.FreeSale.new()
+	expect(mixed.pack(_sheet(2, 42, LONG_WAVY)) and mixed.pack(_sheet(2, 42)), "fixture mixes")
+	expect(mixed.recognized_shape == "", "tagliatelle and reginette together have no name")
 
 
 func _fill(sale: SaleModel.FreeSale, wavy: Array, product_name := "") -> bool:
