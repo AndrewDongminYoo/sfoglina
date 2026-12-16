@@ -470,18 +470,24 @@ func _wheel_opens_with_chapter_one(tree: SceneTree) -> void:
 	var scene := _scene(tree, ["lasagna", "spaghetti", "linguine", "tagliatelle"], path)
 	expect(not scene._wheel_button.visible, "four forms do not open the wheel")
 	expect(_bag_of(scene, 2), "a repeated form sells")
-	expect(not scene._result.text.contains(SaleCopy.WHEEL_OPEN_LINE), "and opens nothing")
+	expect(not scene._result.text.contains("핑킹 휠"), "and opens nothing")
 	scene._start_next_order()
 	expect(_bag_of(scene, 5), "the fifth form sells")
 	expect(scene._wheel_button.visible, "the fifth form opens the wheel")
 	expect(
-		scene._result.text.ends_with("레시피북에 파파르델레가 기록되었어요.\n" + SaleCopy.WHEEL_OPEN_LINE),
+		scene._result.text.ends_with("레시피북에 파파르델레가 기록되었어요.\n" + SaleCopy.BOTH_OPEN_LINE),
 		"the delivery says so after the discovery line"
 	)
 	scene._start_next_order()
 	expect(_bag_of(scene, 5), "another bag sells")
+	expect(not scene._result.text.contains("핑킹 휠"), "the line does not come again")
+	var book := PastaBook.new()
+	book.restore(PastaBook.CHAPTER_ONE)
 	expect(
-		not scene._result.text.contains(SaleCopy.WHEEL_OPEN_LINE), "the line does not come again"
+		SaleCopy.record_lines("linguine", [true, false], book).ends_with(
+			"기록되었어요.\n" + SaleCopy.WHEEL_OPEN_LINE
+		),
+		"the wheel has its own line when the cutter was open before"
 	)
 	scene._result.text = ""
 	scene._record_form("farfalle")

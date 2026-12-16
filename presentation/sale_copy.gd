@@ -50,6 +50,8 @@ const EDGE_REASONS := {
 	"wavy_short_2": "짧은 두 변이 모두 물결 모양이어야 해요.",
 }
 const WAVY_REACTION := "독특하고 예쁜 물결! 소스도 잘 배어 맛있겠어요."
+const BOTH_OPEN_LINE := "다중 휠 커터와 핑킹 휠이 열렸어요."
+const CUTTER_OPEN_LINE := "이제 다중 휠 커터를 쓸 수 있어요."
 const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
 const SHAPE_REACTIONS := {
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
@@ -161,6 +163,20 @@ static func free_order(free_sale: SaleModel.FreeSale) -> String:
 
 static func discovery_line(form: String) -> String:
 	return "레시피북에 %s가 기록되었어요." % PastaBook.NAMES[form]
+
+
+## What a delivery that recorded `form` adds to the result: the discovery, and one line for
+## what it opened, so that the column below stays on screen. `had` tells if the multi-wheel
+## cutter and the pinking wheel were open before.
+static func record_lines(form: String, had: Array, book: PastaBook) -> String:
+	var lines := "\n" + discovery_line(form)
+	var cutter: bool = book.multi_wheel_cutter_open() and not had[0]
+	var wheel: bool = book.pinking_wheel_open() and not had[1]
+	if cutter and wheel:
+		return lines + "\n" + BOTH_OPEN_LINE
+	if cutter:
+		return lines + "\n" + CUTTER_OPEN_LINE
+	return lines + "\n" + WHEEL_OPEN_LINE if wheel else lines
 
 
 ## The wavy sides of a product; empty when all sides are straight.

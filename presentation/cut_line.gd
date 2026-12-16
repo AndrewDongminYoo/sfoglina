@@ -22,6 +22,11 @@ static func snapped_end(press: Vector2, pointer: Vector2) -> Vector2:
 	return Vector2(press.x, pointer.y)
 
 
+## The end of a drag that cuts only along the sheet, whatever way the pointer went.
+static func along_end(press: Vector2, pointer: Vector2) -> Vector2:
+	return Vector2(press.x, pointer.y)
+
+
 static func long_enough(a: Vector2, b: Vector2) -> bool:
 	return a.distance_to(b) >= MIN_DRAG
 
@@ -36,7 +41,13 @@ static func runs_across(a: Vector2, b: Vector2) -> bool:
 static func line_at(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
 	if runs_across(a, b):
 		return a.y
-	return -sheet.width() * 0.5 + _column(sheet, a.x) * sheet.cell_width
+	return boundary_at(sheet, a.x)
+
+
+## The column boundary nearest to `x`. The boundaries go on at the same step past both
+## sides of the sheet.
+static func boundary_at(sheet: SheetModel, x: float) -> float:
+	return -sheet.width() * 0.5 + _column(sheet, x) * sheet.cell_width
 
 
 ## Length of the line over the dough of the piece; 0 when it misses. Cells outside

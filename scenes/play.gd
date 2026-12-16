@@ -29,6 +29,7 @@ var _bench_rulers := BenchRulers.new()
 var _dough_button := Button.new()
 var _ruler_button := Button.new()
 var _wheel_button := Button.new()
+var _cutter_bar := MultiWheelBar.new()
 var _buy_extruder_button := Button.new()
 var _view_bar := HBoxContainer.new()
 var _roller_view_button := Button.new()
@@ -104,7 +105,6 @@ func _build_panel() -> void:
 		button.pressed.connect(entry[2])
 		controls.add_child(button)
 	_tool_buttons[CuttingPlace.Tool.PINKING_WHEEL] = _wheel_button
-	_connect_cutting_controls()
 	_lay_out_button.text = "펼치기"
 	controls.add_child(_lay_out_button)
 	var tool_row := HBoxContainer.new()
@@ -112,11 +112,12 @@ func _build_panel() -> void:
 	_ruler_button.name = "BenchRulersToggle"
 	_ruler_button.toggle_mode = true
 	_ruler_button.toggled.connect(func(on: bool) -> void: _bench_rulers.visible = on)
-	_wheel_button.name = "PinkingWheel"
 	for entry in [[_knife_button, "파스타 커터"], [_wheel_button, "핑킹 휠"], [_ruler_button, "재단자"]]:
 		entry[0].text = entry[1]
 		entry[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tool_row.add_child(entry[0])
+	_cutter_bar.attach(controls, _cutting, _tool_buttons)
+	_connect_cutting_controls()
 	_roller_controls = [
 		_roller_label,
 		_fold_button,
@@ -838,11 +839,9 @@ func _deliver() -> bool:
 
 
 func _record_form(form: String) -> void:
-	var wheel_was_open := _book.pinking_wheel_open()
+	var had := [_book.multi_wheel_cutter_open(), _book.pinking_wheel_open()]
 	if _book.record(form):
-		_result.text += "\n" + SaleCopy.discovery_line(form)
-		if _book.pinking_wheel_open() and not wheel_was_open:
-			_result.text += "\n" + SaleCopy.WHEEL_OPEN_LINE
+		_result.text += SaleCopy.record_lines(form, had, _book)
 
 
 func _product_name_changed(new_name: String) -> void:
@@ -909,6 +908,7 @@ func _refresh_sale() -> void:
 	_dough_button.visible = free and not _extruder_view
 	_book_button.visible = free
 	_wheel_button.visible = free and _book.pinking_wheel_open()
+	_cutter_bar.visible = free and not _extruder_view and _book.multi_wheel_cutter_open()
 	_dough_button.disabled = not _can_buy_dough()
 	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
 	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
