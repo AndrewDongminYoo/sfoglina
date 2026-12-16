@@ -93,7 +93,7 @@ In free sale, 압출기 구매 buys the extruder once the sale revenue reaches 1
 There, choose 스파게티 or 링귀니 while the feed is stopped and no strands hang, add dough with 반죽 넣기, start and stop the feed with 압출 시작, and cut a bundle with 면 끊기 (Space).
 Strands left hanging too long tangle, and the feed stops by itself.
 Cut bundles rest on the bench and are packed, named, and sold like cut pieces, but one bag holds either sheet pieces or bundles; the extruder design owns the bundle rules.
-The workbench view keeps the roller in frame, and the customer counter stays in place across views and orders.
+The workbench view hides the extruder, which would cover the sheet, but not the bundles on the bench; it keeps the roller in frame, and the customer counter stays in place across views and orders.
 The ready bag gets a SFOGLINA sticker when the delivery button becomes available.
 The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
