@@ -4,12 +4,14 @@ extends RefCounted
 ## One versioned JSON document that keeps the book and the shop between launches.
 
 ## Version 2 adds customers, the sale order, and the requested product. Version 3 adds the
-## chapter 2 forms to the book. Versions 1 and 2 still load; only version 1 uses the legacy
-## sale layout.
-const SCHEMA_VERSION := 3
+## chapter 2 forms to the book. Version 4 adds the wavy sides of a piece product. Versions 1 to 3
+## still load; only version 1 uses the legacy sale layout.
+const SCHEMA_VERSION := 4
 const LEGACY_SCHEMA_VERSION := 1
+## The first version that stores the wavy sides of a piece product.
+const EDGES_SCHEMA_VERSION := 4
 ## JSON reads numbers as floats.
-const READABLE_VERSIONS: Array[float] = [1.0, 2.0, 3.0]
+const READABLE_VERSIONS: Array[float] = [1.0, 2.0, 3.0, 4.0]
 const UNREADABLE_LINE := "저장된 기록을 읽지 못해 새로 시작해요."
 
 var path: String
@@ -207,6 +209,7 @@ static func _parse(text: String) -> Dictionary:
 	var data: Variant = json.data
 	var restored_book := PastaBook.new()
 	var restored_sale := SaleModel.FreeSale.new()
+	_add_straight_edges(data)
 	if not (
 		data is Dictionary
 		and data.get("schema_version") is float
@@ -225,6 +228,23 @@ static func _parse(text: String) -> Dictionary:
 		"sale": restored_sale,
 		"shop": data["shop"],
 	}
+
+
+## Give the piece products of a save older than EDGES_SCHEMA_VERSION four straight sides, the only
+## kind there was then. Data of any other shape is left for the checks in _parse() to refuse.
+static func _add_straight_edges(data: Variant) -> void:
+	if not (
+		data is Dictionary
+		and data.get("schema_version") is float
+		and data["schema_version"] < EDGES_SCHEMA_VERSION
+		and data.get("shop") is Dictionary
+		and data["shop"].get("products") is Array
+	):
+		return
+	for entry: Variant in data["shop"]["products"]:
+		if entry is Dictionary and entry.get("piece") is Dictionary:
+			entry["piece"]["wavy_long"] = 0
+			entry["piece"]["wavy_short"] = 0
 
 
 ## Move the file aside without overwriting an earlier unreadable file. A file that is gone

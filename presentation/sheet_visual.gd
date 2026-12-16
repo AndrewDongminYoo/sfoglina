@@ -102,16 +102,16 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	out["tint"] = tint
 
 	var stride := grid.columns + 1
+	var any_wavy := grid.sheet.wavy.has(1)
 	for row in grid.rows - 1:
 		for column in grid.columns - 1:
 			if filled[(row + 1) * stride + column + 1] == 0:
 				continue
-			var quad := [
-				grid.index(row, column),
-				grid.index(row, column + 1),
-				grid.index(row + 1, column),
-				grid.index(row + 1, column + 1),
-			]
+			var quad := _quad_nodes(grid, row, column)
+			var wavy := WavyEdge.quad(grid, row, column) if any_wavy else null
+			if wavy != null:
+				_add_wavy_quad(out, wavy, quad, top, bottom, up, uv)
+				continue
 			for corners in [[quad[0], quad[1], quad[2]], [quad[1], quad[3], quad[2]]]:
 				var facing: Vector3 = up[corners[0]] + up[corners[1]] + up[corners[2]]
 				_add_triangle(
@@ -135,23 +135,20 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 
 	# Each wall segment: two outline nodes and the two nodes just inside them. A
 	# wall stands on every side of a drawn quad that has no drawn quad next to it.
+	# Corners of a quad are (column, row) steps from its first node.
 	for row in grid.rows - 1:
 		for column in grid.columns - 1:
 			var at := (row + 1) * stride + column + 1
 			if filled[at] == 0:
 				continue
-			if filled[at - stride] == 0:
-				_add_wall(out, grid, top, bottom, uv, [row, column], [row, column + 1], [1, 0])
-			if filled[at + stride] == 0:
-				_add_wall(
-					out, grid, top, bottom, uv, [row + 1, column], [row + 1, column + 1], [-1, 0]
-				)
-			if filled[at - 1] == 0:
-				_add_wall(out, grid, top, bottom, uv, [row, column], [row + 1, column], [0, 1])
-			if filled[at + 1] == 0:
-				_add_wall(
-					out, grid, top, bottom, uv, [row, column + 1], [row + 1, column + 1], [0, -1]
-				)
+			for side in [
+				[at - stride, Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1)],
+				[at + stride, Vector2i(0, 1), Vector2i(1, 1), Vector2i(0, -1)],
+				[at - 1, Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0)],
+				[at + 1, Vector2i(1, 0), Vector2i(1, 1), Vector2i(-1, 0)],
+			]:
+				if filled[side[0]] == 0:
+					_add_wall(out, grid, top, bottom, uv, Vector2i(column, row), side)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -326,45 +323,149 @@ static func _surface_normal(grid: SagGrid, row: int, column: int) -> Vector3:
 	return normal.normalized() if normal.length() > 1e-12 else Vector3.UP
 
 
-## A wall between outline nodes `a` and `b` ([row, column]). `inward` is the
-## [row, column] step to the nodes just inside, so the wall faces away from them.
+## The wall on one side of the quad at `quad` (column, row). `side` is [unused, first
+## corner, second corner, step from them to the nodes just inside], so the wall faces
+## away from those. On a quad with a wavy side the wall follows the zigzag.
 static func _add_wall(
 	out: Dictionary,
 	grid: SagGrid,
 	top: PackedVector3Array,
 	bottom: PackedVector3Array,
 	uv: PackedVector2Array,
-	a: Array,
-	b: Array,
-	inward: Array
+	quad: Vector2i,
+	side: Array
 ) -> void:
-	var ia := grid.index(a[0], a[1])
-	var ib := grid.index(b[0], b[1])
-	var inner_a := grid.index(a[0] + inward[0], a[1] + inward[1])
-	var inner_b := grid.index(b[0] + inward[0], b[1] + inward[1])
-	var outward := (bottom[ia] + bottom[ib]) - (bottom[inner_a] + bottom[inner_b])
-	var face := (bottom[ib] - bottom[ia]).cross(top[ia] - bottom[ia])
+	var corners: Array[int] = []
+	for corner: Vector2i in [side[1], side[2], side[1] + side[3], side[2] + side[3]]:
+		corners.append(grid.index(quad.y + corner.y, quad.x + corner.x))
+	var ia := corners[0]
+	var ib := corners[1]
+	var outward := (bottom[ia] + bottom[ib]) - (bottom[corners[2]] + bottom[corners[3]])
+	var tint: PackedColorArray = out["tint"]
+	var wavy := WavyEdge.quad(grid, quad.y, quad.x)
+	if wavy == null:
+		_add_wall_segment(
+			out,
+			[bottom[ia], bottom[ib], top[ia], top[ib]],
+			[uv[ia], uv[ib]],
+			[tint[ia], tint[ib]],
+			outward
+		)
+		return
+	var nodes := _quad_nodes(grid, quad.y, quad.x)
+	var first := Vector2(side[1])
+	var step := Vector2(side[2]) - first
+	var shares := wavy.across if step.x > 0.0 else wavy.along
+	for k in shares.size() - 1:
+		var a := first + step * shares[k]
+		var b := first + step * shares[k + 1]
+		var at := wavy.warp(a)
+		var to := wavy.warp(b)
+		_add_wall_segment(
+			out,
+			[
+				_in_quad(bottom, nodes, at),
+				_in_quad(bottom, nodes, to),
+				_top_in_quad(top, bottom, nodes, a, at),
+				_top_in_quad(top, bottom, nodes, b, to)
+			],
+			[_in_quad(uv, nodes, a), _in_quad(uv, nodes, b)],
+			[_in_quad(tint, nodes, a), _in_quad(tint, nodes, b)],
+			outward
+		)
+
+
+## A flat wall from a to b. `points` are the bottom and then the top at a and b.
+static func _add_wall_segment(
+	out: Dictionary, points: Array, uvs: Array, tints: Array, outward: Vector3
+) -> void:
+	var face: Vector3 = (points[1] - points[0]).cross(points[2] - points[0])
 	if face.dot(outward) < 0.0:
 		face = -face
 	face = face.normalized()
 	var low := Vector2(1.0, 0.0)
 	var high := Vector2(1.0, 1.0)
-	var tint: PackedColorArray = out["tint"]
-	var ca := tint[ia]
-	var cb := tint[ib]
-	for triangle in [
-		[[bottom[ia], uv[ia], low, ca], [bottom[ib], uv[ib], low, cb], [top[ia], uv[ia], high, ca]],
-		[[bottom[ib], uv[ib], low, cb], [top[ib], uv[ib], high, cb], [top[ia], uv[ia], high, ca]],
-	]:
-		_add_triangle(
-			out,
-			[triangle[0][0], triangle[1][0], triangle[2][0]],
-			[face, face, face],
-			[triangle[0][1], triangle[1][1], triangle[2][1]],
-			[triangle[0][2], triangle[1][2], triangle[2][2]],
-			[triangle[0][3], triangle[1][3], triangle[2][3]],
-			face
-		)
+	_add_triangle(
+		out,
+		[points[0], points[1], points[2]],
+		[face, face, face],
+		[uvs[0], uvs[1], uvs[0]],
+		[low, low, high],
+		[tints[0], tints[1], tints[0]],
+		face
+	)
+	_add_triangle(
+		out,
+		[points[1], points[3], points[2]],
+		[face, face, face],
+		[uvs[1], uvs[1], uvs[0]],
+		[low, high, high],
+		[tints[1], tints[1], tints[0]],
+		face
+	)
+
+
+static func _quad_nodes(grid: SagGrid, row: int, column: int) -> Array[int]:
+	return [
+		grid.index(row, column),
+		grid.index(row, column + 1),
+		grid.index(row + 1, column),
+		grid.index(row + 1, column + 1),
+	]
+
+
+## The value at `at` (shares of the quad across and along) between the values that the
+## packed array `values` has at the nodes of a quad. Outside 0 to 1 it goes on past them.
+static func _in_quad(values: Variant, nodes: Array[int], at: Vector2) -> Variant:
+	var near: Variant = values[nodes[0]] + (values[nodes[1]] - values[nodes[0]]) * at.x
+	var far: Variant = values[nodes[2]] + (values[nodes[3]] - values[nodes[2]]) * at.x
+	return near + (far - near) * at.y
+
+
+## The top over the bottom at `to`, as thick as the dough at `at`, which the zigzag moved
+## there. On a small piece `to` can be far outside the quad, where the thickness of the
+## nodes says nothing.
+static func _top_in_quad(
+	top: PackedVector3Array, bottom: PackedVector3Array, nodes: Array[int], at: Vector2, to: Vector2
+) -> Vector3:
+	return _in_quad(bottom, nodes, to) + _in_quad(top, nodes, at) - _in_quad(bottom, nodes, at)
+
+
+## The top and bottom of a quad with a wavy side, divided where the zigzag turns.
+static func _add_wavy_quad(
+	out: Dictionary,
+	wavy: WavyEdge.Quad,
+	nodes: Array[int],
+	top: PackedVector3Array,
+	bottom: PackedVector3Array,
+	up: PackedVector3Array,
+	uv: PackedVector2Array
+) -> void:
+	for j in wavy.along.size() - 1:
+		for i in wavy.across.size() - 1:
+			var a := Vector2(wavy.across[i], wavy.along[j])
+			var b := Vector2(wavy.across[i + 1], wavy.along[j])
+			var c := Vector2(wavy.across[i], wavy.along[j + 1])
+			var d := Vector2(wavy.across[i + 1], wavy.along[j + 1])
+			for corners in [[a, b, c], [b, d, c]]:
+				var tops := []
+				var bottoms := []
+				var ups := []
+				var downs := []
+				var uvs := []
+				var tints := []
+				for at: Vector2 in corners:
+					var normal: Vector3 = _in_quad(up, nodes, at).normalized()
+					var to := wavy.warp(at)
+					tops.append(_top_in_quad(top, bottom, nodes, at, to))
+					bottoms.append(_in_quad(bottom, nodes, to))
+					ups.append(normal)
+					downs.append(-normal)
+					uvs.append(_in_quad(uv, nodes, at))
+					tints.append(_in_quad(out["tint"], nodes, at))
+				var flat := [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+				_add_triangle(out, tops, ups, uvs, flat, tints, ups[0] + ups[1] + ups[2])
+				_add_triangle(out, bottoms, downs, uvs, flat, tints, downs[0] + downs[1] + downs[2])
 
 
 ## Godot draws clockwise triangles as front faces. This orders each triangle so that

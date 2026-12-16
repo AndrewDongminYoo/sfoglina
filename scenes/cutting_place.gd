@@ -4,8 +4,11 @@ extends Node3D
 signal piece_cut
 signal piece_discarded(piece: Node3D)
 
+## What the hand holds over the bench.
+enum Tool { NONE, KNIFE, PINKING_WHEEL }
+
 ## The free place on the bench beside the machine where a finished sheet is laid
-## out straight and cut with a knife against a ruler.
+## out straight and cut with a knife or a pinking wheel against a ruler.
 ##
 ## Each piece is a SheetMesh that lies flat at rest, turned as a sheet that came
 ## out of the machine (row 0 toward the front of the bench). Points are (X, Z) on
@@ -17,7 +20,8 @@ signal piece_discarded(piece: Node3D)
 ##   under it from edge to edge on release. The two pieces lie where they were cut,
 ##   and no other piece moves; each piece is drawn SEAM smaller, so the cut shows as
 ##   a thin gap. With the knife taken, the knife follows the pointer (hover()).
-## - Without the knife, a press on a piece takes it; released off the bench, it is
+## - The pinking wheel works as the knife does, and leaves a wavy edge on both pieces.
+## - Without a tool, a press on a piece takes it; released off the bench, it is
 ##   gone, and released on the bench it goes back where it lay.
 
 const LAY_OUT_FRAMES := 45
@@ -43,6 +47,7 @@ var pieces: Array[SheetMesh] = []
 var selected: SheetMesh = null
 var _ruler := MeasuringRuler.new()
 var _knife := KNIFE_MODEL.instantiate() as Node3D
+var _wheel := PinkingWheel.new()
 var _moving: SheetMesh = null
 var _move_frames_left := 0
 var _move_from := PackedVector3Array()
@@ -50,8 +55,9 @@ var _move_to := PackedVector3Array()
 ## The laid-out sheet's frame and size (width, length), for lines measured on it.
 var _laid_frame := Transform3D.IDENTITY
 var _laid_size := Vector2.ZERO
-## Knife drag: true while it runs, the press, and the last pointer point.
+## Tool drag: true while it runs, the tool, the press, and the last pointer point.
 var _cutting := false
+var _tool := Tool.NONE
 var _press := Vector2.ZERO
 var _pointer := Vector2.ZERO
 ## Piece drag: the piece, where it lay, the press, and the last pointer point.
@@ -66,28 +72,37 @@ func _init() -> void:
 	add_child(_ruler)
 	_knife.hide()
 	add_child(_knife)
+	_wheel.hide()
+	add_child(_wheel)
 
 
-## The knife follows the pointer at bench point `point` while it is taken and no
-## cut runs; it hides when it is put down or the pointer leaves the bench. With no
-## point (not finite), a taken knife stays where it is.
-func hover(point: Vector2, knife_taken: bool) -> void:
+## The taken tool follows the pointer at bench point `point` while no cut runs; it
+## hides when it is put down or the pointer leaves the bench. With no point (not
+## finite), a taken tool stays where it is.
+func hover(point: Vector2, taken: Tool) -> void:
 	if _cutting:
 		return
-	if not knife_taken:
+	if taken != Tool.KNIFE:
 		_knife.hide()
-	elif point.is_finite():
+	if taken != Tool.PINKING_WHEEL:
+		_wheel.hide()
+	if taken != Tool.NONE and point.is_finite():
 		if bench.has_point(point):
-			_place_knife(point, 0.0)
+			_place_tool(taken, point, 0.0)
 		else:
-			_knife.hide()
+			_tool_model(taken).hide()
 
 
-## The knife with its tip at `point` and its length at `yaw` about the vertical.
-func _place_knife(point: Vector2, yaw: float) -> void:
-	_knife.position = Vector3(point.x, RULER_HEIGHT, point.y)
-	_knife.rotation = Vector3(0.0, yaw, KNIFE_TILT)
-	_knife.show()
+func _tool_model(taken: Tool) -> Node3D:
+	return _wheel if taken == Tool.PINKING_WHEEL else _knife
+
+
+## The tool with its tip at `point` and its length at `yaw` about the vertical.
+func _place_tool(taken: Tool, point: Vector2, yaw: float) -> void:
+	var model := _tool_model(taken)
+	model.position = Vector3(point.x, RULER_HEIGHT, point.y)
+	model.rotation = Vector3(0.0, yaw, KNIFE_TILT)
+	model.show()
 
 
 func has_pieces() -> bool:
@@ -99,7 +114,7 @@ func moving() -> bool:
 	return _move_frames_left > 0
 
 
-## True while the knife or the hand holds something here.
+## True while a tool or the hand holds something here.
 func busy() -> bool:
 	return _cutting or _dragged != null
 
@@ -123,6 +138,7 @@ func clear() -> void:
 	_move_frames_left = 0
 	_ruler.hide()
 	_knife.hide()
+	_wheel.hide()
 	for piece in pieces:
 		remove_child(piece)
 		piece.queue_free()
@@ -201,14 +217,15 @@ func frame() -> void:
 		_moving = null
 
 
-## A press at bench point `point` (not finite off the bench plane). With the knife
-## it starts the ruler while any piece lies here; without it, a press on a piece
+## A press at bench point `point` (not finite off the bench plane). With a tool
+## it starts the ruler while any piece lies here; without one, a press on a piece
 ## takes the piece. Returns true when the press was taken.
-func press(point: Vector2, knife: bool) -> bool:
+func press(point: Vector2, taken: Tool) -> bool:
 	if not point.is_finite() or pieces.is_empty():
 		return false
-	if knife:
+	if taken != Tool.NONE:
 		_cutting = true
+		_tool = taken
 		_press = point
 		_pointer = point
 		_show_ruler()
@@ -237,15 +254,15 @@ func motion(point: Vector2) -> void:
 			_dragged.position = _drag_start + Vector3(moved.x, 0.0, moved.y)
 
 
-## Let go: the knife cuts along the ruler, or the hand puts the piece down.
+## Let go: the tool cuts along the ruler, or the hand puts the piece down.
 func release() -> void:
 	if _cutting:
 		_cutting = false
 		_ruler.hide()
 		if not moving():
-			cut(_press, CutLine.snapped_end(_press, _pointer))
-		# The knife is still in hand: it stays at the pointer.
-		hover(_pointer, true)
+			cut(_press, CutLine.snapped_end(_press, _pointer), _tool == Tool.PINKING_WHEEL)
+		# The tool is still in hand: it stays at the pointer.
+		hover(_pointer, _tool)
 	elif _dragged != null:
 		var piece := _dragged
 		_dragged = null
@@ -264,12 +281,13 @@ func release() -> void:
 
 ## Cut every piece that the line from `a` to `b` crosses. Returns true when at least
 ## one piece was cut, so two perpendicular cuts can quarter a sheet in two strokes.
-func cut(a: Vector2, b: Vector2) -> bool:
+## `pinked` leaves a wavy edge on both sides of the cut.
+func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 	var any_cut := false
 	for target in _pieces_under(a, b):
 		var la := _local(target, a)
 		var lb := _local(target, b)
-		var cut_pieces := CutLine.cut(target.sheet, la, lb)
+		var cut_pieces := CutLine.cut(target.sheet, la, lb, pinked)
 		if not cut_pieces.is_empty():
 			_split(
 				target,
@@ -359,16 +377,20 @@ func _pieces_under(a: Vector2, b: Vector2) -> Array[SheetMesh]:
 
 
 func _piece_at(point: Vector2) -> SheetMesh:
+	# What is drawn under the pointer comes first; a press in the gap between two pieces
+	# (SEAM) still takes one.
 	for piece in pieces:
-		var local := _local(piece, point)
-		var sheet := piece.sheet
-		if absf(local.x) <= sheet.width() * 0.5 and absf(local.y) <= sheet.length() * 0.5:
+		var drawn := piece.to_local(Vector3(point.x, 0.0, point.y))
+		if WavyEdge.has_point(piece.sheet, Vector2(drawn.x, drawn.z)):
+			return piece
+	for piece in pieces:
+		if WavyEdge.has_point(piece.sheet, _local(piece, point)):
 			return piece
 	return null
 
 
 ## Lay the ruler from the press to the snapped pointer, with its edge on the line
-## the knife will cut. A line along a piece snaps to that piece's column boundary,
+## the tool will cut. A line along a piece snaps to that piece's column boundary,
 ## so what is drawn is where the sheet separates.
 func _show_ruler() -> void:
 	var a := _press
@@ -392,4 +414,4 @@ func _show_ruler() -> void:
 	_ruler.position = Vector3(middle.x, RULER_HEIGHT + RULER_SIZE.y * 0.5, middle.y)
 	_ruler.rotation = Vector3(0.0, atan2(along.x, along.y), 0.0)
 	_ruler.show()
-	_place_knife(b, _ruler.rotation.y)
+	_place_tool(_tool, b, _ruler.rotation.y)

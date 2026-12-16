@@ -4,10 +4,27 @@ version: "0.2"
 import:
   - https://raw.githubusercontent.com/AndrewDongminYoo/quality-configs/v0.16.0/configs/cspell.config.yaml
 ignorePaths:
-  # Godot-generated import metadata; it carries random UID tokens.
+  # Godot-generated import metadata and script UIDs; they carry random UID tokens.
   - "**/*.import"
+  - "**/*.uid"
 words:
+  - absf
+  - bsearch
+  - clampf
+  - clampi
+  - elif
   - farfalle
+  - floorf
+  - fposmod
+  - lerpf
+  - maxf
+  - minf
   - pappardelle
+  - printerr
   - reginette
   - ricce
+  - roundi
+  - tscn
+  - unpress
+  - unproject
+  - usec

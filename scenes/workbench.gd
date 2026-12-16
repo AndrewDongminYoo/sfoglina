@@ -64,6 +64,8 @@ var _letter_fold_button := Button.new()
 var _turn_button := Button.new()
 var _lay_out_button := Button.new()
 var _knife_button := Button.new()
+## The button of each tool that the scene offers; at most one is pressed.
+var _tool_buttons := {CuttingPlace.Tool.KNIFE: _knife_button}
 var _cutting := CuttingPlace.new()
 ## Sample meshes whose sheet went to the cutting place; they stay hidden.
 var _laid_out: Array[SheetMesh] = []
@@ -180,7 +182,24 @@ func _load_fresh_dough() -> void:
 
 func _connect_cutting_controls() -> void:
 	_lay_out_button.pressed.connect(_lay_out)
-	_knife_button.toggle_mode = true
+	var one_tool := ButtonGroup.new()
+	one_tool.allow_unpress = true
+	for button: Button in _tool_buttons.values():
+		button.toggle_mode = true
+		button.button_group = one_tool
+
+
+func _tool_in_hand() -> CuttingPlace.Tool:
+	for tool: CuttingPlace.Tool in _tool_buttons:
+		if _tool_buttons[tool].button_pressed:
+			return tool
+	return CuttingPlace.Tool.NONE
+
+
+func _put_down_tools() -> void:
+	for button: Button in _tool_buttons.values():
+		button.set_pressed_no_signal(false)
+	_cutting.hover(Vector2.INF, CuttingPlace.Tool.NONE)
 
 
 ## Take every piece off the cutting place and show the samples again.
@@ -189,7 +208,7 @@ func _clear_cutting() -> void:
 	for mesh in _laid_out:
 		mesh.show()
 	_laid_out.clear()
-	_knife_button.set_pressed_no_signal(false)
+	_put_down_tools()
 
 
 func _is_laid_out() -> bool:
@@ -375,8 +394,7 @@ func _return_laid_sheet() -> bool:
 	_sheet_mesh.redraw()
 	_laid_out.erase(_sheet_mesh)
 	_sheet_mesh.show()
-	_knife_button.set_pressed_no_signal(false)
-	_cutting.hover(Vector2.INF, false)
+	_put_down_tools()
 	piece.queue_free()
 	return true
 
@@ -475,11 +493,14 @@ func _place_sheet() -> void:
 	var cutting_view := _wants_cutting_view()
 	if cutting_view != _viewing_cutting:
 		_viewing_cutting = cutting_view
+		_put_down_tools()
 		_aim(_cutting_camera_view if cutting_view else MACHINE_VIEW)
 	_lay_out_button.disabled = not _can_lay_out()
-	_knife_button.disabled = not (_can_use_cutting_place() and _cutting.has_pieces())
-	if _knife_button.disabled:
-		_knife_button.set_pressed_no_signal(false)
+	var can_cut := _can_use_cutting_place() and _cutting.has_pieces()
+	for button: Button in _tool_buttons.values():
+		button.disabled = not can_cut
+	if not can_cut:
+		_put_down_tools()
 	_update_roller_label()
 
 
@@ -494,7 +515,7 @@ func _input(event: InputEvent) -> void:
 				_cutting.motion(_bench_point(button.position))
 			_release()
 	elif event is InputEventMouseMotion:  # Before the panel takes it.
-		_cutting.hover(_bench_point(event.position), _knife_button.button_pressed)
+		_cutting.hover(_bench_point(event.position), _tool_in_hand())
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -576,8 +597,7 @@ func _press(screen_position: Vector2) -> void:
 		_dialing = true
 		_gesture_mouse = screen_position
 	elif (
-		_can_use_cutting_place()
-		and _cutting.press(_bench_point(screen_position), _knife_button.button_pressed)
+		_can_use_cutting_place() and _cutting.press(_bench_point(screen_position), _tool_in_hand())
 	):
 		_place_sheet()
 	elif _roller_input_enabled() and _roller.in_pass():

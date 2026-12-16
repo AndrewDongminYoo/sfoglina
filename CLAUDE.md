@@ -18,6 +18,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh ent
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh extruder
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh pinking
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh presentation
@@ -25,9 +26,11 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sag
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sale
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh save
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh cutting
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh wavy_edge
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/fresh.png --moisture=1.0
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/pinking.png --thin=6 --shape=out --lay-out --pinked-cuts=along:0.02,along:0.03 --cut-closeup
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh workshop_props
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh pasta_extruder
@@ -73,7 +76,12 @@ In free sale, 레시피북 opens the recipe book over the workbench; bench input
 The book is an open hardcover spread: the left page lists the forms of one chapter in slots with the progress, and the right page shows the selected form; click a slot to open it.
 A recorded form shows its illustration and a red seal; a form not yet recorded shows a brown silhouette in a dashed slot.
 Filled groups of forms open tools: `PastaBook` derives them from the recorded forms, and the save does not store them.
-The multi-wheel cutter and the pinking wheel have no controls yet, and customers do not recognize the chapter 2 forms yet.
+The multi-wheel cutter has no control yet, and customers do not recognize the chapter 2 forms yet.
+When the five chapter 1 forms are recorded, free sale shows 핑킹 휠 beside 파스타 커터, and the delivery that records the fifth form says so.
+The pinking wheel cuts as the knife does and leaves a wavy edge on both pieces; only one tool is in hand at a time, and the next customer, a view change, or a reset puts it down.
+Neither tool makes a cut that would run through the teeth of a wavy edge, less than about 1.8 mm from it; a pinking cut beside a pinking cut is allowed because the teeth are parallel.
+A wavy edge changes no weight, price, or recognized form; a customer who gets a piece with one adds a line about it.
+A named product keeps how many of its long sides and of its short sides are wavy: the counter shows them, and a piece that differs is refused with the sides named.
 When the pinking wheel opens, 다음 on the last chapter 1 form turns to the chapter 2 spread (파르팔레, 라자녜 리체, 레지네테); before that, the book shows no sign of chapter 2.
 The book art, illustrations, and silhouettes are in `assets/recipe_book/`, and the Nanum Myeongjo fonts (OFL) are in `assets/fonts/`.
 A form is recorded when a customer recognizes it at delivery, and the first lasagna order records lasagna.
@@ -90,6 +98,7 @@ The ready bag gets a SFOGLINA sticker when the delivery button becomes available
 The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
 The book, the ledger, the extruder, the named products, and the customer cycle are saved to `user://sfoglina_shop.json`; the workbench and the open bag are not.
+A piece product is saved with its wavy sides since `schema_version` 4; a product from an older save has four straight sides.
 After the first-play orders, a launch or 처음부터 returns to free sale with an empty bench and one fresh lump charged as a dough purchase.
 Before that, 처음부터 resets both the workbench and the sale.
 Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.
@@ -128,7 +137,8 @@ Moisture grip and load values are experimental tuning, not measurements.
 
 - The result of `scripts/check.sh` is the test result. Godot prints the `PASS:` line and exits 0 even after a runtime `SCRIPT ERROR:`, and `check.sh` fails the run by reading the log.
 - `check.sh` runs headless and does not compile shaders. A shader change is verified only by `capture.sh`, which fails on `SHADER ERROR:` in its log while Godot exits 0.
-- `sim/SheetModel` is the only owner of dough state (thickness, moisture, laminated). Rendering, sag, and fold animation read it and keep no copy.
+- `sim/SheetModel` is the only owner of dough state (thickness, moisture, laminated, wavy sides). Rendering, sag, and fold animation read it and keep no copy.
+- `SheetModel.wavy` records which sides the pinking wheel cut. `presentation/wavy_edge.gd` derives the zigzag from it; a wavy edge takes no dough, so nothing in `sim/` reads the zigzag.
 - Code in `sim/` extends `RefCounted` and does not use the scene tree, so that `check.sh` can test it headless. `presentation/sheet_visual.gd` and `presentation/sag_grid.gd` follow the same rule.
 - A lifted sheet is a strip: `SagGrid` holds one whole edge, solves one chain across it, and copies that profile to every parallel line. A 2D cloth crumpled, stretched, and folded over itself without self-collision. Lifting a corner or part of an edge waits for a later experiment.
 - `tests/test_sag.gd` checks each lift case that once broke in the preview, at the preview's step length. Add a case there before changing `SagGrid`.

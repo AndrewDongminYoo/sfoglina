@@ -393,7 +393,7 @@ func _piece_transfer(tree: SceneTree) -> void:
 	tree.root.add_child(place)
 	var piece := place._add_piece(_sheet(), Vector3.ZERO)
 	var other := place._add_piece(_sheet(), Vector3(0.2, 0.0, 0.0))
-	expect(place.press(Vector2.ZERO, false), "select sheet by pointer")
+	expect(place.press(Vector2.ZERO, CuttingPlace.Tool.NONE), "select sheet by pointer")
 	expect(place.selected == piece, "pressed sheet is selected")
 	expect(not place.take_piece(piece), "dragged sheet cannot be packaged")
 	place.release()
@@ -407,7 +407,7 @@ func _piece_transfer(tree: SceneTree) -> void:
 	expect(not place.take_piece(piece), "transfer happens once")
 	if piece.get_parent() == null:
 		piece.free()
-	place.press(Vector2(0.2, 0.0), false)
+	place.press(Vector2(0.2, 0.0), CuttingPlace.Tool.NONE)
 	place.motion(Vector2(2.0, 2.0))
 	place.release()
 	expect(place.selected == null and place.pieces.is_empty(), "discard clears selection")
@@ -443,14 +443,14 @@ func _play_sale(tree: SceneTree) -> void:
 	await tree.process_frame
 	var place: CuttingPlace = scene._cutting
 	var bad := place._add_piece(_sheet(0.01), Vector3.ZERO)
-	place.press(Vector2.ZERO, false)
+	place.press(Vector2.ZERO, CuttingPlace.Tool.NONE)
 	place.release()
 	expect(not scene._pack_selected() and place.pieces.has(bad), "bad package keeps piece")
 	place.clear()
 	await tree.process_frame
 	var piece := place._add_piece(_sheet(), Vector3.ZERO)
 	var scrap := place._add_piece(_sheet(0.01), Vector3(0.1, 0.0, 0.0))
-	place.press(Vector2.ZERO, false)
+	place.press(Vector2.ZERO, CuttingPlace.Tool.NONE)
 	expect(not scene._pack_selected(), "play refuses packaging during drag")
 	place.release()
 	expect(scene._pack_selected(), "play packages a qualifying uncut sheet")
@@ -707,7 +707,7 @@ func _selection_outline(tree: SceneTree) -> void:
 		var previous := Vector3.INF
 		for piece in place.pieces:
 			var point := Vector2(piece.position.x, piece.position.z)
-			place.press(point, false)
+			place.press(point, CuttingPlace.Tool.NONE)
 			scene._refresh_sale()
 			expect(not marker.visible, "outline hides while dragging")
 			place.release()
@@ -738,7 +738,7 @@ func _rolled_sheet_sale(tree: SceneTree) -> void:
 	expect(piece != null, "rolling and pointer cuts produce 75 by 250 mm lasagna")
 	if piece != null:
 		var point := Vector2(piece.global_position.x, piece.global_position.z)
-		scene._cutting.press(point, false)
+		scene._cutting.press(point, CuttingPlace.Tool.NONE)
 		scene._cutting.release()
 		expect(scene._pack_selected(), "real rolled sheet satisfies sale criteria")
 		expect(scene._deliver() and scene._sale.sales == 1, "real sheet completes order")
@@ -761,7 +761,7 @@ func _review_cases(tree: SceneTree) -> void:
 	var place: CuttingPlace = scene._cutting
 	var piece := place._add_piece(_sheet(0.055), Vector3.ZERO)
 	var adjacent := place._add_piece(_sheet(0.025), Vector3(-0.04, 0, 0))
-	place.press(Vector2.ZERO, false)
+	place.press(Vector2.ZERO, CuttingPlace.Tool.NONE)
 	place.release()
 	scene._refresh_sale()
 	var ruler_left: float = scene._measure.position.x - 0.015

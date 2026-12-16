@@ -57,6 +57,8 @@ extends "res://scenes/workbench.gd"
 ##                       comma-separated: across:<m> runs across it <m> meters from
 ##                       its row 0 edge, along:<m> runs along it <m> meters from
 ##                       its column 0 edge, both measured as it was laid out
+##   --pinked-cuts=<lines>  as --cuts, after it, with the pinking wheel
+##   --cut-closeup       look at the front of the laid-out sheet from near above
 ##   --ruler=<line>      hold the knife on one more line, as --cuts, without
 ##                       letting go
 
@@ -111,13 +113,11 @@ func _ready() -> void:
 			printerr("FAIL: the sheet was not laid out (in the machine or held)")
 		while _cutting.moving():
 			_frame()
-	for step in String(options.get("cuts", "")).split(",", false):
-		var line := _capture_line(step)
-		if line.is_empty() or not _cutting.cut(line[0], line[1]):
-			printerr("FAIL: the cut %s did not cut" % step)
+	_capture_cuts(String(options.get("cuts", "")), false)
+	_capture_cuts(String(options.get("pinked-cuts", "")), true)
 	if options.has("ruler"):
 		var line := _capture_line(String(options["ruler"]))
-		if line.is_empty() or not _cutting.press(line[0], true):
+		if line.is_empty() or not _cutting.press(line[0], CuttingPlace.Tool.KNIFE):
 			printerr("FAIL: the ruler %s was not laid" % options["ruler"])
 		else:
 			_cutting.motion(line[1])
@@ -125,6 +125,12 @@ func _ready() -> void:
 		_camera.near = 0.001
 		_camera.position = Vector3(MACHINE_X + 0.06, 0.09, NIP_Z + 0.2)
 		_camera.look_at(Vector3(MACHINE_X, 0.05, NIP_Z))
+	if options.has("cut-closeup"):
+		var front := _cutting.laid_line(true, 0.06)
+		var middle := (front[0] + front[1]) * 0.5
+		_camera.near = 0.001
+		_camera.position = Vector3(middle.x, 0.16, middle.y + 0.12)
+		_camera.look_at(Vector3(middle.x, 0.0, middle.y))
 	if options.has("side"):
 		_camera.position = Vector3(0.7, 0.12, NIP_Z + 0.02)
 		_camera.look_at(Vector3(MACHINE_X, 0.07, NIP_Z))
@@ -191,6 +197,13 @@ func _build_panel() -> void:
 	var layer := CanvasLayer.new()
 	layer.add_child(box)
 	add_child(layer)
+
+
+func _capture_cuts(lines: String, pinked: bool) -> void:
+	for step in lines.split(",", false):
+		var line := _capture_line(step)
+		if line.is_empty() or not _cutting.cut(line[0], line[1], pinked):
+			printerr("FAIL: the cut %s did not cut" % step)
 
 
 ## The ends of a --cuts or --ruler line on the laid-out sheet, or none.
