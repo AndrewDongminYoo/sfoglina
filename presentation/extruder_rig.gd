@@ -18,6 +18,8 @@ const DEFAULT_BENCH := Rect2(-0.225, -0.7, 0.5, 1.4)
 
 var bundles: Array[Node3D] = []
 var selected_bundle: Node3D = null
+## The machine, its hanging strands, and its ruler, without the cut bundles on the bench.
+var machine := Node3D.new()
 var _nozzle: Node3D
 var _hopper_dough: MeshInstance3D
 var _strands_root := Node3D.new()
@@ -47,7 +49,8 @@ func _init() -> void:
 
 func _build_body() -> void:
 	var model := EXTRUDER_MODEL.instantiate() as Node3D
-	add_child(model)
+	add_child(machine)
+	machine.add_child(model)
 	_nozzle = model.find_child("Nozzle", true, false) as Node3D
 	var nozzle_pos := _nozzle.position if _nozzle != null else Vector3(0.0, 0.125, 0.185)
 
@@ -58,10 +61,10 @@ func _build_body() -> void:
 	_hopper_dough.material_override = _dough_mat
 	_hopper_dough.position = Vector3(0.0, 0.21, 0.0)
 	_hopper_dough.hide()
-	add_child(_hopper_dough)
+	machine.add_child(_hopper_dough)
 
 	_strands_root.position = nozzle_pos
-	add_child(_strands_root)
+	machine.add_child(_strands_root)
 
 	_tangle_blob = MeshInstance3D.new()
 	var blob_mesh := SphereMesh.new()
@@ -71,12 +74,12 @@ func _build_body() -> void:
 	_tangle_blob.material_override = _tangled_mat
 	_tangle_blob.position = nozzle_pos + Vector3(0.0, -0.31, CURVE_RADIUS)
 	_tangle_blob.hide()
-	add_child(_tangle_blob)
+	machine.add_child(_tangle_blob)
 
 	_ruler.set_length(RULER_LENGTH)
 	_ruler.position = nozzle_pos + Vector3(0.058, -RULER_LENGTH * 0.5, CURVE_RADIUS)
 	_ruler.rotation = Vector3(PI * 0.5, 0.35, 0.0)
-	add_child(_ruler)
+	machine.add_child(_ruler)
 
 
 func sync(model: ExtruderModel) -> void:

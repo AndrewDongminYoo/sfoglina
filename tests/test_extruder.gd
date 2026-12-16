@@ -198,9 +198,20 @@ func _play_extruder_flow(tree: SceneTree) -> void:
 	expect(scene._free_sale.next_customer(), "advance to fresh customer after purchase")
 	scene._refresh_sale()
 
+	# The machine stands between the bench camera and the sheet, so only that view hides it.
+	var machine := scene._extruder_rig.machine
+	expect(machine.is_visible_in_tree(), "the machine shows in the roller view")
+	scene._set_view(false, true)
+	expect(
+		scene._wants_cutting_view() and not machine.is_visible_in_tree(),
+		"the bench view hides the machine"
+	)
+	expect(scene._extruder_rig.is_visible_in_tree(), "the rest of the rig stays for the bundles")
+
 	# Switch to extruder view and verify input isolation.
 	scene._toggle_extruder_view()
 	expect(scene._extruder_view, "scene enters extruder view")
+	expect(machine.is_visible_in_tree(), "the extruder view shows the machine again")
 	var dial_before := scene._roller.dial
 	var wheel := InputEventMouseButton.new()
 	wheel.button_index = MOUSE_BUTTON_WHEEL_UP

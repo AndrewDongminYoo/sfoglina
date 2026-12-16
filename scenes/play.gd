@@ -662,6 +662,8 @@ func _place_sheet() -> void:
 		_aim(EXTRUDER_VIEW)
 	else:
 		_aim(_cutting_camera_view if _wants_cutting_view() else MACHINE_VIEW)
+	# It stands between the bench camera and the sheet.
+	_extruder_rig.machine.visible = _extruder_view or not _wants_cutting_view()
 	_fold_button.disabled = (
 		_roller.in_pass() or _holding or _feed_frames_left > 0 or _is_laid_out()
 	)
