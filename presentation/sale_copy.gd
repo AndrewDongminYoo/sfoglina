@@ -53,8 +53,10 @@ const WAVY_REACTION := "독특하고 예쁜 물결! 소스도 잘 배어 맛있�
 const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
 const SHAPE_REACTIONS := {
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
+	"lasagne_ricce": "이건 라자녜 리체군요? 딱 좋네요!",
 	"linguine": "이건 링귀니군요? 딱 좋네요!",
 	"pappardelle": "이건 파파르델레군요? 딱 좋네요!",
+	"reginette": "이건 레지네테군요? 딱 좋네요!",
 	"spaghetti": "이건 스파게티군요? 딱 좋네요!",
 	"tagliatelle": "이건 탈리아텔레군요? 딱 좋네요!",
 }

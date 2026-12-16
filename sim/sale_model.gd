@@ -7,6 +7,8 @@ const LASAGNA_SHORT_MAX := 0.081
 const LASAGNA_LONG_MIN := 0.189
 const LASAGNA_LONG_MAX := 0.241
 const RIBBON_THICKNESS_LIMIT := 0.0012
+## The form that a basic form becomes when both of its long sides are wavy.
+const WAVY_FORMS := {"lasagna": "lasagne_ricce", "tagliatelle": "reginette"}
 const RIBBON_LONG_MIN := 0.179
 const TAGLIATELLE_SHORT_MIN := 0.0045
 const TAGLIATELLE_SHORT_MAX := 0.0125
@@ -26,7 +28,7 @@ static func assess(sheet: SheetModel) -> Dictionary:
 		return {"accepted": false, "order": "empty", "quality": "empty", "shape": ""}
 	var form_reason := _lasagna_form_reason(sheet)
 	var order := "thickness" if sheet.thickest() >= LASAGNA_THICKNESS_LIMIT else form_reason
-	var shape := "lasagna" if form_reason == "" else recognize_pasta(sheet)
+	var shape := _named_form(sheet, "lasagna" if form_reason == "" else _basic_form(sheet))
 	return {
 		"accepted": quality == "" and order == "",
 		"order": order,
@@ -35,8 +37,21 @@ static func assess(sheet: SheetModel) -> Dictionary:
 	}
 
 
-## Recognize a familiar straight-cut pasta form from its occupied bounds, outline, and thickness.
+## Recognize a familiar cut pasta form from its size, outline, thickness, and wavy long sides.
+## Any other wavy side leaves the basic form as it is.
 static func recognize_pasta(sheet: SheetModel) -> String:
+	return _named_form(sheet, _basic_form(sheet))
+
+
+## The name of `sheet`, which has the size of the basic form `form`.
+static func _named_form(sheet: SheetModel, form: String) -> String:
+	if WAVY_FORMS.has(form) and PieceProfile.new(sheet).wavy_long == 2:
+		return WAVY_FORMS[form]
+	return form
+
+
+## The form that the occupied bounds, outline, and thickness give, whatever the edges are.
+static func _basic_form(sheet: SheetModel) -> String:
 	if sheet == null or sheet.present.is_empty() or not sheet.present.has(1):
 		return ""
 	var bounds := footprint(sheet)

@@ -60,13 +60,11 @@ func _notes_match_recognizer() -> void:
 	var linguine := ExtruderModel.ExtrudedBundle.new(ExtruderModel.Die.LINGUINE, 0.22, 5.0)
 	expect(SaleModel.recognize_bundle(spaghetti) == "spaghetti", "spaghetti note")
 	expect(SaleModel.recognize_bundle(linguine) == "linguine", "linguine note")
-	# No recognizer reads edges or the pinch yet. The size of each chapter 2 reading must match
-	# its basic form, and the farfalle limits come from the cutting tools design.
-	expect(SaleModel.recognize_pasta(_sheet(0.07, 0.20, 0.0006)) == "lasagna", "ricce note size")
-	expect(
-		SaleModel.recognize_pasta(_sheet(0.010, 0.20, 0.0006)) == "tagliatelle",
-		"reginette note size"
-	)
+	for reading: Array in [[0.07, "lasagne_ricce"], [0.010, "reginette"]]:
+		var wavy := _sheet(reading[0], 0.20, 0.0006)
+		wavy.wavy = PackedByteArray([0, 0, 1, 1])
+		expect(SaleModel.recognize_pasta(wavy) == reading[1], "%s note" % reading[1])
+	# No recognizer reads the pinch yet, so the farfalle limits come from the cutting tools design.
 	var thumb := 0.022
 	expect(thumb >= 0.020 and thumb <= 0.025, "farfalle note width")
 	expect(thumb * 2 >= 0.040 and thumb * 2 <= 0.050, "farfalle note length")
