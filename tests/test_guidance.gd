@@ -116,7 +116,7 @@ func _cutting_states(tree: SceneTree) -> void:
 	expect(_message(scene).contains("이번 주문 다시 만들기"), "no remaining dough offers a real recovery")
 	var sheet := SheetModel.create(15, 44, 0.005, 0.0008, 1.0, 1.0)
 	var piece: SheetMesh = scene._cutting._add_piece(sheet, Vector3.ZERO)
-	scene._cutting.press(Vector2.ZERO, false)
+	scene._cutting.press(Vector2.ZERO, CuttingPlace.Tool.NONE)
 	scene._cutting.release()
 	expect(_message(scene).contains("선택한 면 봉투에 담기"), "valid whole sheet can skip unnecessary cuts")
 	scene._knife_button.set_pressed_no_signal(true)
@@ -124,6 +124,9 @@ func _cutting_states(tree: SceneTree) -> void:
 		_message(scene).contains("내려"), "selected valid piece must put knife down before packaging"
 	)
 	scene._knife_button.set_pressed_no_signal(false)
+	scene._wheel_button.set_pressed_no_signal(true)
+	expect(_message(scene).contains("내려"), "the wheel in hand counts as a tool in hand too")
+	scene._wheel_button.set_pressed_no_signal(false)
 	piece.sheet.kneading[0] = 0.9
 	expect(
 		_message(scene).contains("이번 주문 다시 만들기"),
@@ -268,7 +271,7 @@ func _guided_sale(tree: SceneTree) -> void:
 	expect(candidate != null, "guided route produces saleable lasagna")
 	if candidate != null:
 		var point := Vector2(candidate.position.x, candidate.position.z)
-		scene._cutting.press(point, false)
+		scene._cutting.press(point, CuttingPlace.Tool.NONE)
 		scene._cutting.release()
 		expect(scene._pack_selected() and scene._deliver(), "guided route completes first sale")
 		expect(scene._cutting.has_pieces(), "sale preserves scraps for play")

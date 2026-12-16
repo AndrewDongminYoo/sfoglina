@@ -175,6 +175,9 @@ class PieceProfile:
 	var coverage: float
 	var length: float
 	var mean_thickness: float
+	## How many of the two long sides and of the two short sides are wavy.
+	var wavy_long := 0
+	var wavy_short := 0
 	var width: float
 
 	## A null sheet leaves the defaults so that a restore can set the fields.
@@ -194,6 +197,14 @@ class PieceProfile:
 		coverage = float(cells) / float(bounds.x * bounds.y)
 		length = maxf(across, along)
 		mean_thickness = thickness / cells
+		var rows := sheet.wavy[SheetModel.Border.FIRST_ROW] + sheet.wavy[SheetModel.Border.LAST_ROW]
+		var columns := (
+			sheet.wavy[SheetModel.Border.FIRST_COLUMN] + sheet.wavy[SheetModel.Border.LAST_COLUMN]
+		)
+		# The sides made of columns run along the sheet, so they are the long ones when it is
+		# longer than wide. Turning the piece does not change the counts.
+		wavy_long = columns if along >= across else rows
+		wavy_short = rows if along >= across else columns
 		width = minf(across, along)
 
 
@@ -272,6 +283,8 @@ class FreeSale:
 	var last_delivered_named := false
 	var last_sale_price := 0
 	var packed_grams := 0.0
+	## True when the bag holds a piece with a wavy side.
+	var packed_wavy := false
 	var product: NamedProduct
 	## Every registered product in registration order; product is the latest one.
 	var products: Array[NamedProduct] = []
@@ -389,6 +402,7 @@ class FreeSale:
 			recognized_shape = ""
 		_packed_count += 1
 		packed_grams += grams(sheet)
+		packed_wavy = packed_wavy or sheet.wavy.has(1)
 		return true
 
 	func pack_bundle(bundle: ExtruderModel.ExtrudedBundle, product_name: String = "") -> bool:
@@ -505,6 +519,7 @@ class FreeSale:
 		last_delivered_named = false
 		last_sale_price = 0
 		packed_grams = 0.0
+		packed_wavy = false
 		recognized_shape = ""
 		_packed_count = 0
 		_bag_can_be_named = true
@@ -556,6 +571,8 @@ class FreeSale:
 					"coverage": ref.coverage,
 					"length": ref.length,
 					"mean_thickness": ref.mean_thickness,
+					"wavy_long": ref.wavy_long,
+					"wavy_short": ref.wavy_short,
 					"width": ref.width,
 				}
 			saved_products.append(entry)
@@ -721,6 +738,11 @@ class FreeSale:
 				profile.set(key, float(value))
 			if profile.coverage > 1.0:
 				return null
+			for key in ["wavy_long", "wavy_short"]:
+				var count: Variant = piece.get(key)
+				if not (_is_whole(count) and count >= 0 and count <= 2):
+					return null
+				profile.set(key, int(count))
 			return NamedProduct.new(saved_name, profile)
 		if bundle is Dictionary and piece == null:
 			var die: Variant = bundle.get("die")
@@ -793,7 +815,27 @@ class FreeSale:
 				return axis[2] if diff < 0 else axis[3]
 		if absf(profile.coverage - _reference.coverage) > COVERAGE_TOLERANCE + 1e-9:
 			return "different_outline"
-		return ""
+		return _edge_reason(profile, _reference)
+
+	## Why the wavy sides differ from the reference: the sides that differ and how many of
+	## them the reference has wavy, as "wavy_long_2". Empty when they match.
+	##
+	## Long sides compare with long sides. Within the size tolerance a copy of a nearly square
+	## piece can come out longer on its other side. So when the sizes also match with the piece
+	## turned, the sides may match that way too.
+	static func _edge_reason(profile: PieceProfile, reference: PieceProfile) -> String:
+		if profile.wavy_long == reference.wavy_long and profile.wavy_short == reference.wavy_short:
+			return ""
+		if (
+			_dimension_mismatch(profile.length, reference.width) == 0
+			and _dimension_mismatch(profile.width, reference.length) == 0
+			and profile.wavy_long == reference.wavy_short
+			and profile.wavy_short == reference.wavy_long
+		):
+			return ""
+		if profile.wavy_long != reference.wavy_long:
+			return "wavy_long_%d" % reference.wavy_long
+		return "wavy_short_%d" % reference.wavy_short
 
 	func _named_bundle_reason(profile: BundleProfile) -> String:
 		if profile.length < MINIMUM_NAMED_BUNDLE_LENGTH - 1e-9:
@@ -818,6 +860,7 @@ class FreeSale:
 			and _dimension_mismatch(profile.length, reference.length) == 0
 			and _dimension_mismatch(profile.mean_thickness, reference.mean_thickness) == 0
 			and absf(profile.coverage - reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
+			and _edge_reason(profile, reference) == ""
 		)
 
 	static func matches_bundle_profile(

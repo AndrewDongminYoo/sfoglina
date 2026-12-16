@@ -900,7 +900,7 @@ func _knife_shows_before_the_drag(scene: Preview) -> void:
 	place._add_piece(
 		SheetModel.create(16, 12, Preview.CELL, 0.001, 1.0), Vector3(middle.x, 0.0, middle.y)
 	)
-	place.hover(middle, true)
+	place.hover(middle, CuttingPlace.Tool.KNIFE)
 	expect(place._knife.visible, "the knife shows at the pointer before the drag")
 	expect(place._knife.get_child_count() >= 2, "the knife has a blade and a handle")
 	var blade := place._knife.find_child("Blade", true, false) as MeshInstance3D
@@ -918,11 +918,11 @@ func _knife_shows_before_the_drag(scene: Preview) -> void:
 			"the pizza cutter wheel touches the cursor at the bench plane"
 		)
 	expect(absf(place._knife.rotation.z) > 0.3, "the knife is tilted so that the blade shows")
-	place.press(middle, true)
+	place.press(middle, CuttingPlace.Tool.KNIFE)
 	place.motion(middle + Vector2(0.06, 0.0))
 	place.release()
 	expect(place._knife.visible, "after a cut the knife stays at the pointer")
-	place.hover(middle, false)
+	place.hover(middle, CuttingPlace.Tool.NONE)
 	expect(not place._knife.visible, "without the knife taken, no knife shows")
 	place.clear()
 

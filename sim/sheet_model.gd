@@ -11,6 +11,14 @@ extends RefCounted
 ## no volume, the rollers do not press it, it does not break, and it is not drawn.
 ## Its other values have no meaning, and readers that average them skip it.
 
+## The four sides of the grid, as indices of `wavy`.
+enum Border { FIRST_ROW, LAST_ROW, FIRST_COLUMN, LAST_COLUMN }
+
+const WHOLE_SIDE := Vector2(-INF, INF)
+## A side where less of a pinked cut than this, in meters, is left beside the original edge
+## is straight. A cut across moves
+## the cells against the line by a part of a cell, so a trace of the cut can be an error.
+const MIN_WAVY_LENGTH := 0.001
 ## Below this moisture the white flour pattern shows. It must be above BOND_MOISTURE:
 ## the player sees the pattern before folds stop bonding (PRODUCT.md section 3).
 const WHITE_PATTERN_MOISTURE := 0.8
@@ -78,6 +86,21 @@ var kneading: PackedFloat32Array
 ## True from a fold until the rollers press the sheet: it is still several layers,
 ## and several layers are not cut at once.
 var folded := false
+## 1 for each Border that the pinking wheel cut. The original edge of the sheet and a
+## straight cut are both 0.
+var wavy := PackedByteArray([0, 0, 0, 0])
+## For each wavy Border, the dough that lay beside the cut line on its narrower side, in
+## meters. Both pieces of a cut have the same value, so that a renderer can draw the same
+## teeth on both. INF is no limit.
+var teeth_room := PackedFloat64Array([INF, INF, INF, INF])
+## For each wavy Border, where along it the cut parted dough from dough, as (from, to) in
+## the meters of `cut_from`. Past it the outline is the original edge, which is straight: the
+## cut line runs on beside the round end of a sheet. Infinite where the cut ran to the end.
+var cut_span := PackedVector2Array([WHOLE_SIDE, WHOLE_SIDE, WHOLE_SIDE, WHOLE_SIDE])
+## Where the corner at row 0 and column 0 lay, in meters across and along, in the
+## sheet that this piece was cut from. The teeth of a wavy side are measured from
+## there, so a later cut does not move them, also one that changes cell_length.
+var cut_from := Vector2.ZERO
 ## Derived cell mask for rendering and bending. Mutations go through the model.
 var broken: PackedByteArray
 ## Exact damage intervals per column in current row coordinates.
@@ -264,6 +287,7 @@ func roll(gap: float, front: float = INF) -> bool:
 		total_length += row_lengths[row]
 	if thinned:
 		folded = false
+		_clear_span_along()
 		_resample_rows(new_thickness, row_lengths, total_length)
 	return thinned or cracked
 
@@ -337,6 +361,20 @@ func fold(at_row: int) -> void:
 				new_laminated[out] = laminated[only]
 				new_kneading[out] = kneading[only]
 	_fold_damage(at_row, rows)
+	# The crease is straight. The other end is the end of the longer layer; where
+	# both layers end there, one wavy end shows.
+	var far_end := wavy[Border.FIRST_ROW] if base_rows >= flap_rows else 0
+	if flap_rows >= base_rows:
+		if far_end == 0:
+			cut_span[Border.FIRST_ROW] = cut_span[Border.LAST_ROW]
+		far_end = maxi(far_end, wavy[Border.LAST_ROW])
+	wavy[Border.FIRST_ROW] = far_end
+	wavy[Border.LAST_ROW] = 0
+	# No other piece fits against folded dough.
+	teeth_room[Border.FIRST_ROW] = INF
+	teeth_room[Border.LAST_ROW] = INF
+	cut_span[Border.LAST_ROW] = WHOLE_SIDE
+	_clear_span_along()
 	length_cells = rows
 	present = new_present
 	thickness = new_thickness
@@ -376,6 +414,18 @@ func reverse_rows() -> void:
 	moisture = new_moisture
 	laminated = new_laminated
 	kneading = new_kneading
+	var first_end := wavy[Border.FIRST_ROW]
+	wavy[Border.FIRST_ROW] = wavy[Border.LAST_ROW]
+	wavy[Border.LAST_ROW] = first_end
+	var first_room := teeth_room[Border.FIRST_ROW]
+	teeth_room[Border.FIRST_ROW] = teeth_room[Border.LAST_ROW]
+	teeth_room[Border.LAST_ROW] = first_room
+	var first_span := cut_span[Border.FIRST_ROW]
+	cut_span[Border.FIRST_ROW] = cut_span[Border.LAST_ROW]
+	cut_span[Border.LAST_ROW] = first_span
+	var ends := cut_from.y * 2.0 + length()
+	for side: int in [Border.FIRST_COLUMN, Border.LAST_COLUMN]:
+		cut_span[side] = Vector2(ends - cut_span[side].y, ends - cut_span[side].x)
 	for column in width_cells:
 		for i in _damage[column].size():
 			var span := _damage[column][i]
@@ -454,6 +504,26 @@ func turn(max_width: float = RollerModel.ROLLER_WIDTH) -> bool:
 			for new_column in range(first, end):
 				new_damage[new_column].append(Vector2(column, column + 1))
 	_damage = new_damage
+	var old_wavy := wavy.duplicate()
+	wavy[Border.FIRST_ROW] = old_wavy[Border.FIRST_COLUMN]
+	wavy[Border.LAST_ROW] = old_wavy[Border.LAST_COLUMN]
+	wavy[Border.FIRST_COLUMN] = old_wavy[Border.LAST_ROW]
+	wavy[Border.LAST_COLUMN] = old_wavy[Border.FIRST_ROW]
+	var old_room := teeth_room.duplicate()
+	teeth_room[Border.FIRST_ROW] = old_room[Border.FIRST_COLUMN]
+	teeth_room[Border.LAST_ROW] = old_room[Border.LAST_COLUMN]
+	teeth_room[Border.FIRST_COLUMN] = old_room[Border.LAST_ROW]
+	teeth_room[Border.LAST_COLUMN] = old_room[Border.FIRST_ROW]
+	var old_span := cut_span.duplicate()
+	var across := cut_from.x + cut_from.y + length()
+	var along := Vector2.ONE * (cut_from.y - cut_from.x)
+	for pair: Array in [
+		[Border.FIRST_ROW, Border.FIRST_COLUMN], [Border.LAST_ROW, Border.LAST_COLUMN]
+	]:
+		var span := old_span[pair[1]]
+		cut_span[pair[0]] = Vector2(across - span.y, across - span.x)
+	cut_span[Border.FIRST_COLUMN] = old_span[Border.LAST_ROW] + along
+	cut_span[Border.LAST_COLUMN] = old_span[Border.FIRST_ROW] + along
 	width_cells = old_length
 	length_cells = old_width
 	var old_cell_width := cell_width
@@ -477,7 +547,10 @@ func turn(max_width: float = RollerModel.ROLLER_WIDTH) -> bool:
 ## sheet. Where all rows hold the same dough, a piece ends exactly at the line;
 ## where the crossed row holds more or less dough than the rows of its piece (a
 ## round end), the length can be off by up to half a row.
-func cut_across(at: float) -> Array[SheetModel]:
+##
+## `pinked` marks the new side of both pieces as wavy. The pinking wheel takes no
+## dough, so cells and sizes are those of a straight cut.
+func cut_across(at: float, pinked: bool = false) -> Array[SheetModel]:
 	var pieces: Array[SheetModel] = []
 	if at <= 0.0 or at >= length() or length_cells < 2:
 		return pieces
@@ -516,6 +589,23 @@ func cut_across(at: float) -> Array[SheetModel]:
 	var rest := _rows_piece(best, length_cells - best)
 	first.cell_length = cell_length * first_volume / (before + (sums[row] if best > row else 0.0))
 	rest.cell_length = cell_length * rest_volume / (after + (sums[row] if best == row else 0.0))
+	# Both pieces end at the line, also when their lengths do not add up to the old one.
+	first.cut_from.y += at - first.length()
+	rest.cut_from.y += at
+	# The line parts the dough of the row it crosses, and on a boundary that of both rows.
+	var above := row - 1 if share < 1e-3 and row > 0 else row
+	var below := row + 1 if share > 1.0 - 1e-3 and row < length_cells - 1 else row
+	var span := _parted_span(
+		index(above, 0), index(below, 0), 1, width_cells, cut_from.x, cell_width
+	)
+	first._set_cut_side(Border.LAST_ROW, pinked, span)
+	rest._set_cut_side(Border.FIRST_ROW, pinked, span)
+	var room := minf(
+		first.length() + first._room_at(Border.FIRST_ROW),
+		rest.length() + rest._room_at(Border.LAST_ROW)
+	)
+	first.teeth_room[Border.LAST_ROW] = room if pinked else INF
+	rest.teeth_room[Border.FIRST_ROW] = room if pinked else INF
 	pieces.append(first)
 	pieces.append(rest)
 	return pieces
@@ -523,8 +613,8 @@ func cut_across(at: float) -> Array[SheetModel]:
 
 ## Cut along the sheet on the boundary before column `at_column`. Returns the piece
 ## with column 0 and the piece past the line, or none when the line misses the
-## dough. Every cell keeps its state and size.
-func cut_along(at_column: int) -> Array[SheetModel]:
+## dough. Every cell keeps its state and size. `pinked` is as in cut_across().
+func cut_along(at_column: int, pinked: bool = false) -> Array[SheetModel]:
 	var pieces: Array[SheetModel] = []
 	if at_column < 1 or at_column >= width_cells:
 		return pieces
@@ -532,9 +622,81 @@ func cut_along(at_column: int) -> Array[SheetModel]:
 	var rest := _columns_piece(at_column, width_cells - at_column)
 	if first.volume() <= 0.0 or rest.volume() <= 0.0:
 		return pieces
+	var span := _parted_span(
+		at_column - 1, at_column, width_cells, length_cells, cut_from.y, cell_length
+	)
+	first._set_cut_side(Border.LAST_COLUMN, pinked, span)
+	rest._set_cut_side(Border.FIRST_COLUMN, pinked, span)
+	var room := minf(
+		first.width() + first._room_at(Border.FIRST_COLUMN),
+		rest.width() + rest._room_at(Border.LAST_COLUMN)
+	)
+	first.teeth_room[Border.LAST_COLUMN] = room if pinked else INF
+	rest.teeth_room[Border.FIRST_COLUMN] = room if pinked else INF
 	pieces.append(first)
 	pieces.append(rest)
 	return pieces
+
+
+## Set the kind of the side that a cut just made and its cut_span. The other sides keep
+## their kinds, but a side where the cut left no dough that a pinked cut parted is not wavy.
+func _set_cut_side(side: Border, pinked: bool, span: Vector2) -> void:
+	wavy[side] = 1 if pinked else 0
+	cut_span[side] = span if pinked else WHOLE_SIDE
+	for other: Border in Border.values():
+		if wavy[other] == 1 and not _side_has_dough(other):
+			wavy[other] = 0
+
+
+## The cut_span of a cut between two lines of `count` cells. The lines start at cells `a`
+## and `b` and go on by `step`; a place is parted where both have dough. `start` is the
+## place of the first cell, and `size` is the length of a cell.
+func _parted_span(a: int, b: int, step: int, count: int, start: float, size: float) -> Vector2:
+	var first := count
+	var last := -1
+	for k in count:
+		if present[a + k * step] == 1 and present[b + k * step] == 1:
+			first = mini(first, k)
+			last = k
+	return Vector2(
+		-INF if first == 0 else start + first * size,
+		INF if last == count - 1 else start + (last + 1) * size
+	)
+
+
+## The two sides along the rows no longer have the places that their cuts had.
+func _clear_span_along() -> void:
+	cut_span[Border.FIRST_COLUMN] = WHOLE_SIDE
+	cut_span[Border.LAST_COLUMN] = WHOLE_SIDE
+
+
+## How far the far side of a piece gives way to the teeth of a new cut: a wavy side moves
+## with them as far as its own teeth go, and a straight one does not.
+func _room_at(side: Border) -> float:
+	return teeth_room[side] if wavy[side] == 1 else 0.0
+
+
+## True when `side` still has dough in its cut_span, more than a trace (MIN_WAVY_LENGTH).
+func _side_has_dough(side: Border) -> bool:
+	var along_rows := side == Border.FIRST_COLUMN or side == Border.LAST_COLUMN
+	var start := cut_from.y if along_rows else cut_from.x
+	var size := cell_length if along_rows else cell_width
+	var parted := 0.0
+	for k in length_cells if along_rows else width_cells:
+		var i: int
+		match side:
+			Border.FIRST_ROW:
+				i = index(0, k)
+			Border.LAST_ROW:
+				i = index(length_cells - 1, k)
+			Border.FIRST_COLUMN:
+				i = index(k, 0)
+			_:
+				i = index(k, width_cells - 1)
+		if present[i] == 1:
+			var from := maxf(start + k * size, cut_span[side].x)
+			parted += maxf(0.0, minf(start + (k + 1) * size, cut_span[side].y) - from)
+	return parted > (0.0 if cut_span[side] == WHOLE_SIDE else MIN_WAVY_LENGTH)
 
 
 ## Sum of the cell thicknesses in each row.
@@ -573,6 +735,7 @@ func _rows_piece(first_row: int, rows: int) -> SheetModel:
 ## damage.
 func _columns_piece(first_column: int, columns: int) -> SheetModel:
 	var piece := _empty_like(columns, length_cells)
+	piece.cut_from.x += first_column * cell_width
 	for row in length_cells:
 		for column in range(first_column, first_column + columns):
 			var i := index(row, column)
@@ -593,6 +756,10 @@ func _empty_like(columns: int, rows: int) -> SheetModel:
 	piece.length_cells = rows
 	piece.cell_width = cell_width
 	piece.cell_length = cell_length
+	piece.wavy = wavy.duplicate()
+	piece.teeth_room = teeth_room.duplicate()
+	piece.cut_span = cut_span.duplicate()
+	piece.cut_from = cut_from
 	return piece
 
 

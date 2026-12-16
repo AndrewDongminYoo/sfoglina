@@ -28,6 +28,7 @@ var _extruder_rig := ExtruderRig.new()
 var _bench_rulers := BenchRulers.new()
 var _dough_button := Button.new()
 var _ruler_button := Button.new()
+var _wheel_button := Button.new()
 var _buy_extruder_button := Button.new()
 var _view_bar := HBoxContainer.new()
 var _roller_view_button := Button.new()
@@ -102,20 +103,20 @@ func _build_panel() -> void:
 		button.text = entry[1]
 		button.pressed.connect(entry[2])
 		controls.add_child(button)
+	_tool_buttons[CuttingPlace.Tool.PINKING_WHEEL] = _wheel_button
 	_connect_cutting_controls()
 	_lay_out_button.text = "펼치기"
 	controls.add_child(_lay_out_button)
 	var tool_row := HBoxContainer.new()
 	controls.add_child(tool_row)
-	_knife_button.text = "파스타 커터"
-	_knife_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tool_row.add_child(_knife_button)
 	_ruler_button.name = "BenchRulersToggle"
-	_ruler_button.text = "재단자"
 	_ruler_button.toggle_mode = true
-	_ruler_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ruler_button.toggled.connect(func(on: bool) -> void: _bench_rulers.visible = on)
-	tool_row.add_child(_ruler_button)
+	_wheel_button.name = "PinkingWheel"
+	for entry in [[_knife_button, "파스타 커터"], [_wheel_button, "핑킹 휠"], [_ruler_button, "재단자"]]:
+		entry[0].text = entry[1]
+		entry[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tool_row.add_child(entry[0])
 	_roller_controls = [
 		_roller_label,
 		_fold_button,
@@ -397,7 +398,7 @@ func _handle_bench_mouse_button(button: InputEventMouseButton) -> bool:
 	if (
 		button.button_index != MOUSE_BUTTON_LEFT
 		or not button.pressed
-		or _knife_button.button_pressed
+		or _tool_in_hand() != CuttingPlace.Tool.NONE
 		or not _can_use_cutting_place()
 	):
 		return false
@@ -408,7 +409,7 @@ func _handle_bench_mouse_button(button: InputEventMouseButton) -> bool:
 		return false
 	var point := _bench_point(button.position)
 	var handled := false
-	if _cutting.press(point, false):
+	if _cutting.press(point, CuttingPlace.Tool.NONE):
 		_extruder_rig.selected_bundle = null
 		if button.double_click:
 			_cutting.release()
@@ -466,7 +467,7 @@ func _set_view(extruder: bool, cutting: bool) -> void:
 	_free_cutting_view = cutting
 	_free_roller_view = not extruder and not cutting
 	if not cutting:
-		_put_down_knife()
+		_put_down_tools()
 	_place_sheet()
 
 
@@ -480,7 +481,7 @@ func _set_extruder_view(active: bool) -> void:
 	_extruder_view = active
 	if _extruder_view:
 		_free_cutting_view = false
-		_put_down_knife()
+		_put_down_tools()
 	else:
 		_extruder_toggle_motor(false)
 
@@ -558,11 +559,6 @@ func _extruder_cut() -> bool:
 	return true
 
 
-func _put_down_knife() -> void:
-	_knife_button.set_pressed_no_signal(false)
-	_cutting.hover(Vector2.INF, false)
-
-
 func _can_buy_dough() -> bool:
 	return (
 		_is_free_sale()
@@ -579,7 +575,7 @@ func _buy_dough() -> void:
 	_laid_out.erase(_sheet_mesh)
 	_sheet_mesh.show()
 	_free_cutting_view = false
-	_put_down_knife()
+	_put_down_tools()
 	_result.text = "새 반죽을 롤러에 넣었어요."
 	_save_shop()
 	_load_fresh_dough()
@@ -588,6 +584,7 @@ func _buy_dough() -> void:
 func _advance_free_customer() -> bool:
 	if not _free_sale.next_customer():
 		return false
+	_put_down_tools()
 	_greet_customer()
 	_save_shop()
 	return true
@@ -613,7 +610,7 @@ func _start_next_order() -> void:
 		_prepare_order()
 		return
 	_clear_order_sale(false)
-	_put_down_knife()
+	_put_down_tools()
 	_refresh_sale()
 
 
@@ -680,7 +677,7 @@ func _lay_out() -> bool:
 		return true
 	if _is_free_sale() and _can_lay_out():
 		_free_cutting_view = true
-		_put_down_knife()
+		_put_down_tools()
 		var tail := (
 			"남은 면을 봉투에 담거나 작업대 밖으로 끌어 치워 주세요."
 			if not _free_sale.delivered
@@ -697,7 +694,7 @@ func _can_pack_selected() -> bool:
 		or _cutting.busy()
 		or _cutting.moving()
 		or _extruder_rig.busy()
-		or _knife_button.button_pressed
+		or _tool_in_hand() != CuttingPlace.Tool.NONE
 	):
 		return false
 	var free := _is_free_sale()
@@ -782,7 +779,7 @@ func _batch_pack_candidates() -> Array[Node3D]:
 		or _cutting.busy()
 		or _cutting.moving()
 		or _extruder_rig.busy()
-		or _knife_button.button_pressed
+		or _tool_in_hand() != CuttingPlace.Tool.NONE
 		or (not _cutting.has_pieces() and not _extruder_rig.has_bundles())
 	):
 		return []
@@ -821,9 +818,7 @@ func _deliver() -> bool:
 		if _free_sale.last_delivered_named and _free_sale.product != null:
 			_product_name.text = _free_sale.product.name
 			_result.text += "\n상품 이름을 기록했어요."
-		var form := _free_sale.recognized_shape
-		if _book.record(form):
-			_result.text += "\n" + SaleCopy.discovery_line(form)
+		_record_form(_free_sale.recognized_shape)
 		_save_shop()
 		_refresh_sale()
 		return true
@@ -834,11 +829,18 @@ func _deliver() -> bool:
 	_counter.trigger_celebration()
 	_result.text = "판매를 마쳤어요.\n"
 	_result.text += ("이제 자유롭게 만들고 팔 수 있어요." if _second_order else "남은 면은 다음 주문에도 쓸 수 있어요.")
-	if _book.record("lasagna"):
-		_result.text += "\n" + SaleCopy.discovery_line("lasagna")
+	_record_form("lasagna")
 	_save_shop()
 	_refresh_sale()
 	return true
+
+
+func _record_form(form: String) -> void:
+	var wheel_was_open := _book.pinking_wheel_open()
+	if _book.record(form):
+		_result.text += "\n" + SaleCopy.discovery_line(form)
+		if _book.pinking_wheel_open() and not wheel_was_open:
+			_result.text += "\n" + SaleCopy.WHEEL_OPEN_LINE
 
 
 func _product_name_changed(new_name: String) -> void:
@@ -904,6 +906,7 @@ func _refresh_sale() -> void:
 	_reorder_dialogue.visible = free and _free_sale.is_reorder() and not _free_sale.delivered
 	_dough_button.visible = free and not _extruder_view
 	_book_button.visible = free
+	_wheel_button.visible = free and _book.pinking_wheel_open()
 	_dough_button.disabled = not _can_buy_dough()
 	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
 	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
@@ -952,14 +955,9 @@ func _refresh_selection_visual(
 	var selected := selected_sheet or selected_bundle
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
 	if free and selected_sheet:
-		_selection.text = "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(piece.sheet)
+		_selection.text = SaleCopy.selected_sheet(piece.sheet)
 	elif free and selected_bundle:
-		var data := _extruder_rig.bundle_data(bundle_node)
-		if data != null:
-			_selection.text = (
-				"%s · %.1f cm (약 %.1f g)"
-				% [ExtruderModel.die_label(data.die), data.length * 100.0, data.grams]
-			)
+		_selection.text = SaleCopy.selected_bundle(_extruder_rig.bundle_data(bundle_node))
 	var idle := not _extruder_view and not _cutting.busy() and not _cutting.moving()
 	_measure.visible = idle and selected_sheet
 	_outline.visible = idle and not _extruder_rig.busy() and selected
@@ -992,7 +990,7 @@ func _refresh_guide() -> void:
 		_guide.text = "마우스를 놓으면 다음 동작을 할 수 있어요."
 	elif _is_laid_out():
 		_guide.text = Guide.cutting(
-			_cutting, _knife_button.button_pressed, not _feed_again_button.disabled
+			_cutting, _tool_in_hand() != CuttingPlace.Tool.NONE, not _feed_again_button.disabled
 		)
 	else:
 		_guide.text = Guide.rolling(_roller)

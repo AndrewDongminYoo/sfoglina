@@ -39,6 +39,18 @@ const REORDER_REASONS := {
 	"too_thin": "지난번 면보다 얇아요.",
 	"too_wide": "지난번 면보다 폭이 넓어요.",
 }
+## Edge refusals by the reason of FreeSale: the sides that differ, and how many of them are
+## wavy on the piece to match. They follow "먼저 담은 면처럼" or "지난번 면처럼".
+const EDGE_REASONS := {
+	"wavy_long_0": "긴 두 변이 모두 곧아야 해요.",
+	"wavy_long_1": "긴 변은 한쪽만 물결 모양이어야 해요.",
+	"wavy_long_2": "긴 두 변이 모두 물결 모양이어야 해요.",
+	"wavy_short_0": "짧은 두 변이 모두 곧아야 해요.",
+	"wavy_short_1": "짧은 변은 한쪽만 물결 모양이어야 해요.",
+	"wavy_short_2": "짧은 두 변이 모두 물결 모양이어야 해요.",
+}
+const WAVY_REACTION := "독특하고 예쁜 물결! 소스도 잘 배어 맛있겠어요."
+const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
 const SHAPE_REACTIONS := {
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
 	"linguine": "이건 링귀니군요? 딱 좋네요!",
@@ -49,6 +61,8 @@ const SHAPE_REACTIONS := {
 
 
 static func refusal(reason: String, is_reorder: bool) -> String:
+	if EDGE_REASONS.has(reason):
+		return "%s 면처럼 %s" % ["지난번" if is_reorder else "먼저 담은", EDGE_REASONS[reason]]
 	if is_reorder and REORDER_REASONS.has(reason):
 		return REORDER_REASONS[reason]
 	if REASONS.has(reason):
@@ -69,7 +83,15 @@ static func first_order(sold: bool) -> String:
 	return "고마워요! 집에서 맛있게 구워 먹을게요." if sold else "라자냐 한 봉투 주세요.\n19~24 × 5.5~8 cm, 1 mm보다 얇게요."
 
 
+## What the customer asks for or, after the sale, says about it.
 static func free_request(free_sale: SaleModel.FreeSale) -> String:
+	var line := _request(free_sale)
+	if free_sale.delivered and free_sale.packed_wavy:
+		line += "\n" + WAVY_REACTION
+	return line
+
+
+static func _request(free_sale: SaleModel.FreeSale) -> String:
 	var sold := free_sale.delivered
 	if free_sale.is_reorder():
 		if sold:
@@ -82,6 +104,19 @@ static func free_request(free_sale: SaleModel.FreeSale) -> String:
 			var b_ref := free_sale.requested.bundle_reference
 			return "%s · 길이 %.1f cm" % [ExtruderModel.die_label(b_ref.die), b_ref.length * 100.0]
 		var profile := free_sale.requested.reference
+		var edges := edge_label(profile)
+		if edges != "":
+			# As many lines as a straight product, so the delivery button stays on screen.
+			return (
+				"폭 %.2f × 길이 %.2f cm · %.2f mm\n%s · %s"
+				% [
+					profile.width * 100.0,
+					profile.length * 100.0,
+					profile.mean_thickness * 1000.0,
+					outline_label(profile.coverage),
+					edges
+				]
+			)
 		return (
 			"폭 %.2f × 길이 %.2f cm\n두께 %.2f mm · %s"
 			% [
@@ -124,6 +159,29 @@ static func free_order(free_sale: SaleModel.FreeSale) -> String:
 
 static func discovery_line(form: String) -> String:
 	return "레시피북에 %s가 기록되었어요." % PastaBook.NAMES[form]
+
+
+## The wavy sides of a product; empty when all sides are straight.
+static func edge_label(profile: SaleModel.PieceProfile) -> String:
+	var sides: Array[String] = []
+	if profile.wavy_long > 0:
+		sides.append("긴 두 변" if profile.wavy_long == 2 else "긴 한 변")
+	if profile.wavy_short > 0:
+		sides.append("짧은 두 변" if profile.wavy_short == 2 else "짧은 한 변")
+	return "" if sides.is_empty() else "%s 물결" % "·".join(sides)
+
+
+static func selected_sheet(sheet: SheetModel) -> String:
+	return "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(sheet)
+
+
+static func selected_bundle(bundle: ExtruderModel.ExtrudedBundle) -> String:
+	if bundle == null:
+		return "선택한 면"
+	return (
+		"%s · %.1f cm (약 %.1f g)"
+		% [ExtruderModel.die_label(bundle.die), bundle.length * 100.0, bundle.grams]
+	)
 
 
 static func outline_label(coverage: float) -> String:

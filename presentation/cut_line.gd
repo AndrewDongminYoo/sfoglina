@@ -96,14 +96,21 @@ static func _span(p: float, q: float, low: float, high: float) -> float:
 ## Cut the piece from edge to edge along the line from `a` to `b`. Returns the two
 ## pieces (see SheetModel.cut_across and cut_along), or none when the drag is too
 ## short, misses the dough, or covers less than MIN_COVERAGE of the dough span.
-static func cut(sheet: SheetModel, a: Vector2, b: Vector2) -> Array[SheetModel]:
+## `pinked` leaves a wavy edge on both sides of the cut. A cut that runs through the teeth
+## of a wavy side gives none too: the teeth of the piece beside it lie past the line.
+static func cut(
+	sheet: SheetModel, a: Vector2, b: Vector2, pinked: bool = false
+) -> Array[SheetModel]:
+	var none: Array[SheetModel] = []
 	var total := cut_span(sheet, a, b)
 	if not long_enough(a, b) or total <= 0.0 or overlap(sheet, a, b) < total * MIN_COVERAGE - 1e-6:
-		var none: Array[SheetModel] = []
 		return none
+	var pieces: Array[SheetModel]
 	if runs_across(a, b):
-		return sheet.cut_across(a.y + sheet.length() * 0.5)
-	return sheet.cut_along(_column(sheet, a.x))
+		pieces = sheet.cut_across(a.y + sheet.length() * 0.5, pinked)
+	else:
+		pieces = sheet.cut_along(_column(sheet, a.x), pinked)
+	return pieces if pieces.all(WavyEdge.has_room) else none
 
 
 static func _column(sheet: SheetModel, x: float) -> int:
