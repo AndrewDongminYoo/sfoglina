@@ -62,10 +62,19 @@ static func offset(wheel: int, gap: float) -> float:
 
 ## Set the wheels `gap` meters apart, with the frame around them.
 func set_gap(gap: float) -> void:
+	var places := PackedFloat64Array()
 	for wheel in WHEELS:
-		_discs[wheel].position = Vector3(offset(wheel, gap), RADIUS, 0.0)
-		_tracks[wheel].position.x = offset(wheel, gap)
-	var reach := offset(WHEELS - 1, gap) + AXLE_END
+		places.append(offset(wheel, gap))
+	set_wheels(places)
+
+
+## Set each wheel at its own place on local X, with the frame around them. The places differ
+## from an even gap where the wheels lie over sheets whose cells do not line up.
+func set_wheels(places: PackedFloat64Array) -> void:
+	for wheel in WHEELS:
+		_discs[wheel].position = Vector3(places[wheel], RADIUS, 0.0)
+		_tracks[wheel].position.x = places[wheel]
+	var reach := maxf(-places[0], places[WHEELS - 1]) + AXLE_END
 	# The rods stand along their own Y and are 1 m long before the scale.
 	_axle.scale = Vector3(1.0, reach * 2.0, 1.0)
 	_bar.scale = Vector3(1.0, reach * 2.0, 1.0)
@@ -75,11 +84,12 @@ func set_gap(gap: float) -> void:
 
 
 ## Show the tracks from the wheels to `from` on local Z, where the press was; 0 hides them.
-func set_track(from: float) -> void:
+## They lie `height` above the origin, on top of the dough.
+func set_track(from: float, height: float = 0.0) -> void:
 	for track in _tracks:
 		track.visible = not is_zero_approx(from)
 		(track.mesh as BoxMesh).size = Vector3(TRACK_SIZE.x, TRACK_SIZE.y, absf(from))
-		track.position.y = TRACK_SIZE.y * 0.5
+		track.position.y = height + TRACK_SIZE.y * 0.5
 		track.position.z = from * 0.5
 
 

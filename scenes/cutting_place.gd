@@ -481,25 +481,44 @@ func _show_cut() -> void:
 		_show_ruler()
 
 
-## Stand the cutter at the pointer with a track from the press behind each wheel, on the
-## lines that it will cut in the piece that the wheels lie over most.
+## Stand the cutter at the pointer with a track from the press behind each wheel. Each wheel
+## stands on the line that it will cut in the piece that it lies over most; a wheel beside the
+## dough keeps the spacing from the piece that all the wheels lie over most.
 func _show_tracks() -> void:
 	var b := CutLine.along_end(_press, _pointer)
-	var x := _press.x
-	var gap := wheel_spacing * SPACING_STEP
+	var xs := PackedFloat64Array()
+	for wheel in MultiWheelCutter.WHEELS:
+		xs.append(_press.x + MultiWheelCutter.offset(wheel, wheel_spacing * SPACING_STEP))
+	var beside := xs.duplicate()
 	var most := 0.0
+	var most_under := PackedFloat64Array()
+	most_under.resize(MultiWheelCutter.WHEELS)
+	var top := 0.0
 	for piece in pieces:
 		var lines := _wheel_lines(piece, _press, b)
-		var covered := 0.0
-		for line in lines:
-			covered += CutLine.overlap(piece.sheet, _local(piece, line[0]), _local(piece, line[1]))
-		if covered > most:
-			most = covered
-			x = lines[MultiWheelCutter.WHEELS / 2][0].x
-			gap = wheel_spacing * piece.sheet.cell_width
-	_multi_wheel.set_gap(gap)
-	_multi_wheel.set_track(_press.y - b.y)
-	_place_tool(_tool, Vector2(x, b.y), 0.0)
+		var total := 0.0
+		for wheel in lines.size():
+			var la := _local(piece, lines[wheel][0])
+			var covered := CutLine.overlap(piece.sheet, la, _local(piece, lines[wheel][1]))
+			total += covered
+			if covered > most_under[wheel]:
+				most_under[wheel] = covered
+				xs[wheel] = lines[wheel][0].x
+		if total > 0.0:
+			top = maxf(top, piece.sheet.thickest())
+		if total > most:
+			most = total
+			for wheel in lines.size():
+				beside[wheel] = lines[wheel][0].x
+	for wheel in xs.size():
+		if most_under[wheel] == 0.0:
+			xs[wheel] = beside[wheel]
+	var middle := xs[MultiWheelCutter.WHEELS / 2]
+	for wheel in xs.size():
+		xs[wheel] -= middle
+	_multi_wheel.set_wheels(xs)
+	_multi_wheel.set_track(_press.y - b.y, maxf(0.0, top - RULER_HEIGHT))
+	_place_tool(_tool, Vector2(middle, b.y), 0.0)
 
 
 ## Lay the ruler from the press to the snapped pointer, with its edge on the line

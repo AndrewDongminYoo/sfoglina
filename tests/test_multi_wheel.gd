@@ -23,6 +23,8 @@ func run(tree: SceneTree) -> void:
 	await _wavy_sides_stay(tree)
 	await _short_and_partial_strokes(tree)
 	await _tracks_show_the_cut(tree)
+	await _tracks_on_two_sheets(tree)
+	await _tracks_lie_on_thick_dough(tree)
 	await _cutter_opens_with_the_cut_forms(tree)
 	await _cuts_by_input(tree)
 	await _one_tool_in_hand(tree)
@@ -241,6 +243,53 @@ func _tracks_show_the_cut(tree: SceneTree) -> void:
 	place.clear()
 	expect(not cutter.visible, "clearing the bench hides it")
 	await _free(place, tree)
+
+
+## Over two sheets side by side whose cells do not line up, each wheel shows its own cut.
+func _tracks_on_two_sheets(tree: SceneTree) -> void:
+	var place := _place(tree)
+	place._add_piece(_sheet(20, 40), Vector3(-0.065, 0.0, 0.0))
+	var turned := _sheet(20, 40)
+	turned.cell_width = 0.0052
+	place._add_piece(turned, Vector3(0.0671, 0.0, 0.0))
+	place.wheel_spacing = 8
+	place.press(Vector2(0.0, -0.15), CUTTER)
+	place.motion(Vector2(0.0, 0.15))
+	var drawn: Array[float] = []
+	for wheel in 5:
+		drawn.append(place._multi_wheel._tracks[wheel].global_position.x)
+		expect(
+			is_equal_approx(place._multi_wheel._discs[wheel].global_position.x, drawn[wheel]),
+			"disc %d stands on its track" % wheel
+		)
+	place.release()
+	expect(place.pieces.size() == 6, "two wheels cut each sheet, and one runs between them")
+	for wheel: int in [0, 1, 3, 4]:
+		var left := place.pieces.filter(
+			func(p: SheetMesh) -> bool:
+				return absf(p.position.x + p.sheet.width() * 0.5 - drawn[wheel]) < 1e-5
+		)
+		expect(left.size() == 1, "wheel %d cuts on its track" % wheel)
+	await _free(place, tree)
+
+
+func _tracks_lie_on_thick_dough(tree: SceneTree) -> void:
+	for thickness: float in [0.0009, 0.0048]:
+		var place := _place(tree)
+		place._add_piece(SheetModel.create(20, 40, 0.005, thickness, 1.0, 1.0), Vector3.ZERO)
+		place.press(Vector2(0.0, -0.15), CUTTER)
+		place.motion(Vector2(0.0, 0.15))
+		var track: MeshInstance3D = place._multi_wheel._tracks[2]
+		var under := track.global_position.y - MultiWheelCutter.TRACK_SIZE.y * 0.5
+		var surface := 0.0
+		for p in place.pieces[0].mesh.get_faces():
+			surface = maxf(surface, p.y)
+		expect(surface > 0.0, "fixture has a drawn surface")
+		expect(
+			under >= surface - 1e-6 and under < surface + 0.002,
+			"the track at %.4f lies on the dough at %.4f" % [under, surface]
+		)
+		await _free(place, tree)
 
 
 func _path(label: String) -> String:
