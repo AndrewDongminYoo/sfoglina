@@ -313,10 +313,11 @@ func _older_versions_upgrade() -> void:
 			entry.erase("last_sold")
 		for key in ["wavy_long", "wavy_short"]:
 			entry["piece"].erase(key)
+		entry["piece"].erase("pinched")
 		var forms := ["lasagna", "tagliatelle", "pappardelle"]
 		var old := {"schema_version": version, "first_play_done": true, "book": forms, "shop": shop}
 		_write_text(path, JSON.stringify(old, "", true, true))
-		# The second pass loads the version 4 file that the first pass wrote.
+		# The second pass loads the version 5 file that the first pass wrote.
 		for step in ["version %d" % version, "version %d written again" % version]:
 			var book := PastaBook.new()
 			var loaded := SaleModel.FreeSale.new()
@@ -331,7 +332,7 @@ func _older_versions_upgrade() -> void:
 			expect(_through_json(loaded.to_save()) == kept, "%s keeps the shop" % step)
 			expect(store.write(true, book, loaded), "%s can be written" % step)
 			var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
-			expect(data["schema_version"] == 4.0, "%s becomes version 4" % step)
+			expect(data["schema_version"] == 5.0, "%s becomes version 5" % step)
 			expect(data["shop"]["products"][0]["name"] == "레지네테", "%s keeps the name" % step)
 		_remove(path)
 
@@ -884,7 +885,7 @@ func _bad_types() -> void:
 	odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": {"area": 1.0}}]
 	expect(not sale.restore(odd), "a partial profile fails")
 	var piece := {"area": 0.001, "coverage": 1.0, "length": 0.05, "mean_thickness": 0.001}
-	piece.merge({"wavy_long": 0, "wavy_short": 0})
+	piece.merge({"pinched": false, "wavy_long": 0, "wavy_short": 0})
 	for width: float in [0.0, -0.02]:
 		piece["width"] = width
 		odd["products"] = [{"buyer": 2, "last_sold": 1, "name": "x", "piece": piece.duplicate()}]

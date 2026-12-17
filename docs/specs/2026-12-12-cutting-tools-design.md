@@ -76,7 +76,8 @@ New tools come as a reward for filling the recipe book, not as a purchase.
 - The edge kind of each side and the pinch are part of a named product's reference. A reorder or a returning bag refuses a piece whose edges or pinch differ from the reference, with a reason that names the difference.
 - The same 20% size tolerance applies.
 - Edges are compared as long sides and short sides, not by direction, as the current piece profile compares sizes.
-- A named product saved before this build restores with straight edges and no pinch. (Builder's call.)
+- Older named products keep their saved edges and default to no pinch.
+  Versions before edge storage default to straight edges.
 - A nameable bag whose pieces differ from the first piece in edges or pinch cannot take a name, as for a size difference now. (Builder's call.)
 - A pinched piece cannot be cut again. (Builder's call.)
 
@@ -90,7 +91,8 @@ New tools come as a reward for filling the recipe book, not as a purchase.
 These are not decided by the user. The builder may change them and says so in the plan.
 
 - **Farfalle thickness:** the ribbon limit (`RIBBON_THICKNESS_LIMIT`).
-- **Pinch condition:** any piece can be pinched once. A pinch is permanent. Free-sale drying stays as it is, so the dryness rule in decision 9 has no effect yet.
+- **Pinch condition.** In free sale, each piece can be pinched once while its mean moisture is at or above the existing brittleness threshold.
+  A completed pinch is permanent.
 - **Pinch input:** a press and hold on the selected piece, with the pleats forming while the press lasts; releasing early leaves no pinch.
 - **Multi-wheel cutter:** five wheels; spacing from one cell to eight cells (5 to 40 mm), in steps of one cell; the cuts snap to cell boundaries as a knife cut along does.
 - **Pinking wheel:** one wheel. A wavy edge removes no dough volume; the zigzag is drawn on the edge cells.

@@ -410,7 +410,7 @@ func _handle_bench_mouse_button(button: InputEventMouseButton) -> bool:
 		return false
 	var point := _bench_point(button.position)
 	var handled := false
-	if _cutting.press(point, CuttingPlace.Tool.NONE):
+	if _cutting.press(point, CuttingPlace.Tool.NONE, _is_free_sale()):
 		_extruder_rig.selected_bundle = null
 		if button.double_click:
 			_cutting.release()
@@ -645,7 +645,7 @@ func _laid_sheet_to_feed() -> SheetMesh:
 	if _cutting.busy() or _cutting.moving():
 		return null
 	for piece in _cutting.pieces:
-		if piece.sheet == _sheet_mesh.sheet:
+		if piece.sheet == _sheet_mesh.sheet and not piece.sheet.pinched:
 			return piece
 	return null
 
@@ -891,8 +891,7 @@ func _refresh_sale() -> void:
 		if not batch_candidates.is_empty()
 		else batch_label
 	)
-	var bag_price := maxi(SaleModel.FreeSale.BAG_PRICE, _free_sale.current_bag_price())
-	_deliver_button.text = ("손님에게 건네기 · %d" % bag_price if free else "손님에게 건네기")
+	_deliver_button.text = SaleCopy.delivery_label(_free_sale) if free else "손님에게 건네기"
 	_deliver_button.disabled = (
 		not _free_sale.can_deliver(_product_name.text)
 		if free
@@ -957,7 +956,7 @@ func _refresh_selection_visual(
 	var selected := selected_sheet or selected_bundle
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
 	if free and selected_sheet:
-		_selection.text = SaleCopy.selected_sheet(piece.sheet)
+		_selection.text = SaleCopy.selected_sheet(piece.sheet, _wheel_button.visible)
 	elif free and selected_bundle:
 		_selection.text = SaleCopy.selected_bundle(_extruder_rig.bundle_data(bundle_node))
 	var idle := not _extruder_view and not _cutting.busy() and not _cutting.moving()

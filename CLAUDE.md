@@ -17,6 +17,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh boo
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh entry
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh extruder
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh farfalle
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh multi_wheel
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh pinking
@@ -77,7 +78,11 @@ In free sale, 레시피북 opens the recipe book over the workbench; bench input
 The book is an open hardcover spread: the left page lists the forms of one chapter in slots with the progress, and the right page shows the selected form; click a slot to open it.
 A recorded form shows its illustration and a red seal; a form not yet recorded shows a brown silhouette in a dashed slot.
 Filled groups of forms open tools: `PastaBook` derives them from the recorded forms, and the save does not store them.
-Customers do not recognize 파르팔레 yet.
+In free sale, put down the cutter and hold a piece to pinch its middle.
+Release early or drag to flatten the unfinished pleats.
+A completed pinch stays on the piece and prevents further cuts.
+Customers recognize 파르팔레 when the pinched rectangle is 40–50 × 20–25 mm, thinner than 1.2 mm, and has two wavy short edges and two straight long edges.
+The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 When the three cut forms are recorded, free sale shows 다중 휠 커터 under 파스타 커터, with − and + for the spacing of its wheels: 5 to 40 mm in steps of 5 mm, which is one cell.
 The multi-wheel cutter cuts only along the sheet: one drag cuts a straight line under each of its five wheels, with the middle wheel where the drag starts, and makes up to four ribbons as wide as the spacing.
 Each line follows the rules of a knife cut along the sheet, so a wheel beside the dough cuts nothing; the tracks behind the wheels show the lines before the release.
@@ -101,10 +106,10 @@ Strands left hanging too long tangle, and the feed stops by itself.
 Cut bundles rest on the bench and are packed, named, and sold like cut pieces, but one bag holds either sheet pieces or bundles; the extruder design owns the bundle rules.
 The workbench view hides the extruder, which would cover the sheet, but not the bundles on the bench; it keeps the roller in frame, and the customer counter stays in place across views and orders.
 The ready bag gets a SFOGLINA sticker when the delivery button becomes available.
-The [product brief](PRODUCT.md#5-주문-판매-이름) owns the portion and price rules.
 The sale criteria and first-session simplifications are owned by the linked sale design, not by a required pass count.
 The book, the ledger, the extruder, the named products, and the customer cycle are saved to `user://sfoglina_shop.json`; the workbench and the open bag are not.
 A piece product is saved with its wavy sides since `schema_version` 4; a product from an older save has four straight sides.
+A piece product also keeps whether it was pinched since `schema_version` 5.
 After the first-play orders, a launch or 처음부터 returns to free sale with an empty bench and one fresh lump charged as a dough purchase.
 Before that, 처음부터 resets both the workbench and the sale.
 Preview-only setup and capture helpers remain in `scenes/sheet_preview.gd`.

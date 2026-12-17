@@ -9,6 +9,7 @@ const SUITES := {
 	"entry": "res://tests/test_entry_feed.gd",
 	"experiment": "res://tests/test_experiment.gd",
 	"extruder": "res://tests/test_extruder.gd",
+	"farfalle": "res://tests/test_farfalle.gd",
 	"guidance": "res://tests/test_guidance.gd",
 	"multi_wheel": "res://tests/test_multi_wheel.gd",
 	"pinking": "res://tests/test_pinking.gd",

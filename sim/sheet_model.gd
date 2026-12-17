@@ -89,6 +89,14 @@ var folded := false
 ## 1 for each Border that the pinking wheel cut. The original edge of the sheet and a
 ## straight cut are both 0.
 var wavy := PackedByteArray([0, 0, 0, 0])
+## A finished pinch stays on the piece.
+var pinched := false:
+	set(value):
+		if value and can_pinch:
+			pinched = true
+var can_pinch: bool:
+	get:
+		return not pinched and present.has(1) and mean_moisture() >= BRITTLE_MOISTURE
 ## For each wavy Border, the dough that lay beside the cut line on its narrower side, in
 ## meters. Both pieces of a cut have the same value, so that a renderer can draw the same
 ## teeth on both. INF is no limit.
@@ -552,7 +560,7 @@ func turn(max_width: float = RollerModel.ROLLER_WIDTH) -> bool:
 ## dough, so cells and sizes are those of a straight cut.
 func cut_across(at: float, pinked: bool = false) -> Array[SheetModel]:
 	var pieces: Array[SheetModel] = []
-	if at <= 0.0 or at >= length() or length_cells < 2:
+	if pinched or at <= 0.0 or at >= length() or length_cells < 2:
 		return pieces
 	var row := mini(floori(at / cell_length), length_cells - 1)
 	var share := at / cell_length - row
@@ -616,7 +624,7 @@ func cut_across(at: float, pinked: bool = false) -> Array[SheetModel]:
 ## dough. Every cell keeps its state and size. `pinked` is as in cut_across().
 func cut_along(at_column: int, pinked: bool = false) -> Array[SheetModel]:
 	var pieces: Array[SheetModel] = []
-	if at_column < 1 or at_column >= width_cells:
+	if pinched or at_column < 1 or at_column >= width_cells:
 		return pieces
 	var first := _columns_piece(0, at_column)
 	var rest := _columns_piece(at_column, width_cells - at_column)
