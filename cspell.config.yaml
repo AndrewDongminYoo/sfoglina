@@ -19,6 +19,7 @@ words:
   - lerpf
   - maxf
   - minf
+  - orthonormalized
   - pappardelle
   - printerr
   - reginette

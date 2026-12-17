@@ -5,10 +5,11 @@ signal piece_cut
 signal piece_discarded(piece: Node3D)
 
 ## What the hand holds over the bench.
-enum Tool { NONE, KNIFE, PINKING_WHEEL }
+enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL }
 
 ## The free place on the bench beside the machine where a finished sheet is laid
-## out straight and cut with a knife or a pinking wheel against a ruler.
+## out straight and cut with a knife or a pinking wheel against a ruler, or with a
+## multi-wheel cutter.
 ##
 ## Each piece is a SheetMesh that lies flat at rest, turned as a sheet that came
 ## out of the machine (row 0 toward the front of the bench). Points are (X, Z) on
@@ -21,6 +22,9 @@ enum Tool { NONE, KNIFE, PINKING_WHEEL }
 ##   and no other piece moves; each piece is drawn SEAM smaller, so the cut shows as
 ##   a thin gap. With the knife taken, the knife follows the pointer (hover()).
 ## - The pinking wheel works as the knife does, and leaves a wavy edge on both pieces.
+## - The multi-wheel cutter cuts only along the sheet, one straight line under each of its
+##   wheels in one stroke. The press sets the place of the middle wheel. Each line is a
+##   cut of the knife, so a wheel beside the dough cuts nothing.
 ## - Without a tool, a press on a piece takes it; released off the bench, it is
 ##   gone, and released on the bench it goes back where it lay.
 
@@ -39,15 +43,23 @@ const KNIFE_MODEL := preload("res://assets/pasta_knife.glb")
 const KNIFE_TILT := 0.35
 ## Height of the ruler's underside above the bench: on top of a thin sheet.
 const RULER_HEIGHT := 0.001
+## The spacing of the wheels of the multi-wheel cutter is set in cells of the sheet. A step
+## is the nominal size of a cell, in meters.
+const SPACING_STEP := 0.005
+const DEFAULT_SPACING := 2
+const MAX_SPACING := 8
 
 ## Where a laid-out sheet is centered, and the bench top, both in (X, Z).
 var center := Vector2.ZERO
 var bench := Rect2()
 var pieces: Array[SheetMesh] = []
 var selected: SheetMesh = null
+var wheel_spacing := DEFAULT_SPACING:
+	set = set_wheel_spacing
 var _ruler := MeasuringRuler.new()
 var _knife := KNIFE_MODEL.instantiate() as Node3D
 var _wheel := PinkingWheel.new()
+var _multi_wheel := MultiWheelCutter.new()
 var _moving: SheetMesh = null
 var _move_frames_left := 0
 var _move_from := PackedVector3Array()
@@ -74,6 +86,8 @@ func _init() -> void:
 	add_child(_knife)
 	_wheel.hide()
 	add_child(_wheel)
+	_multi_wheel.hide()
+	add_child(_multi_wheel)
 
 
 ## The taken tool follows the pointer at bench point `point` while no cut runs; it
@@ -82,10 +96,9 @@ func _init() -> void:
 func hover(point: Vector2, taken: Tool) -> void:
 	if _cutting:
 		return
-	if taken != Tool.KNIFE:
-		_knife.hide()
-	if taken != Tool.PINKING_WHEEL:
-		_wheel.hide()
+	for other: Tool in [Tool.KNIFE, Tool.PINKING_WHEEL, Tool.MULTI_WHEEL]:
+		if other != taken:
+			_tool_model(other).hide()
 	if taken != Tool.NONE and point.is_finite():
 		if bench.has_point(point):
 			_place_tool(taken, point, 0.0)
@@ -94,15 +107,29 @@ func hover(point: Vector2, taken: Tool) -> void:
 
 
 func _tool_model(taken: Tool) -> Node3D:
-	return _wheel if taken == Tool.PINKING_WHEEL else _knife
+	match taken:
+		Tool.PINKING_WHEEL:
+			return _wheel
+		Tool.MULTI_WHEEL:
+			return _multi_wheel
+	return _knife
 
 
 ## The tool with its tip at `point` and its length at `yaw` about the vertical.
 func _place_tool(taken: Tool, point: Vector2, yaw: float) -> void:
 	var model := _tool_model(taken)
 	model.position = Vector3(point.x, RULER_HEIGHT, point.y)
-	model.rotation = Vector3(0.0, yaw, KNIFE_TILT)
+	# The multi-wheel cutter stands on all its wheels, and always rolls along the bench.
+	model.rotation = (Vector3.ZERO if taken == Tool.MULTI_WHEEL else Vector3(0.0, yaw, KNIFE_TILT))
 	model.show()
+
+
+## Set the wheels `cells` cells apart, from 1 to MAX_SPACING.
+func set_wheel_spacing(cells: int) -> void:
+	wheel_spacing = clampi(cells, 1, MAX_SPACING)
+	_multi_wheel.set_gap(wheel_spacing * SPACING_STEP)
+	if _cutting and _tool == Tool.MULTI_WHEEL:
+		_show_tracks()
 
 
 func has_pieces() -> bool:
@@ -139,6 +166,7 @@ func clear() -> void:
 	_ruler.hide()
 	_knife.hide()
 	_wheel.hide()
+	_multi_wheel.hide()
 	for piece in pieces:
 		remove_child(piece)
 		piece.queue_free()
@@ -228,7 +256,7 @@ func press(point: Vector2, taken: Tool) -> bool:
 		_tool = taken
 		_press = point
 		_pointer = point
-		_show_ruler()
+		_show_cut()
 		return true
 	if moving():
 		return false
@@ -246,7 +274,7 @@ func press(point: Vector2, taken: Tool) -> bool:
 func motion(point: Vector2) -> void:
 	if _cutting and point.is_finite():
 		_pointer = point
-		_show_ruler()
+		_show_cut()
 	elif _dragged != null:
 		_drag_pointer = point
 		if point.is_finite():
@@ -259,7 +287,11 @@ func release() -> void:
 	if _cutting:
 		_cutting = false
 		_ruler.hide()
-		if not moving():
+		_multi_wheel.set_track(0.0)
+		_multi_wheel.set_gap(wheel_spacing * SPACING_STEP)
+		if not moving() and _tool == Tool.MULTI_WHEEL:
+			cut_wheels(_press, CutLine.along_end(_press, _pointer))
+		elif not moving():
 			cut(_press, CutLine.snapped_end(_press, _pointer), _tool == Tool.PINKING_WHEEL)
 		# The tool is still in hand: it stays at the pointer.
 		hover(_pointer, _tool)
@@ -301,21 +333,73 @@ func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 	return any_cut
 
 
+## Cut with every wheel of the multi-wheel cutter, with the middle one on the line from `a`
+## to `b` along the bench. Each piece is cut on its own column boundaries, so the ribbons
+## are as wide as the spacing on every piece. Returns true when any wheel cut.
+func cut_wheels(a: Vector2, b: Vector2) -> bool:
+	var any_cut := false
+	for target: SheetMesh in pieces.duplicate():
+		# The parts of the piece and the X of their middles in its frame. Only the last ones
+		# are drawn: a mesh for each step would stop the game for a moment on a long sheet.
+		var parts: Array[SheetModel] = [target.sheet]
+		var middles: Array[float] = [0.0]
+		for line in _wheel_lines(target, a, b):
+			for i in parts.size():
+				var la := _local(target, line[0]) - Vector2(middles[i], 0.0)
+				var lb := _local(target, line[1]) - Vector2(middles[i], 0.0)
+				var halves := CutLine.cut(parts[i], la, lb)
+				if halves.is_empty():
+					continue
+				var x := middles[i] + CutLine.line_at(parts[i], la, lb)
+				parts[i] = halves[0]
+				middles[i] = x - halves[0].width() * 0.5
+				parts.append(halves[1])
+				middles.append(x + halves[1].width() * 0.5)
+				break
+		if parts.size() > 1:
+			var places: Array[Vector3] = []
+			for middle in middles:
+				places.append(Vector3(middle, 0.0, 0.0))
+			_replace(target, parts, places)
+			any_cut = true
+	if any_cut:
+		piece_cut.emit()
+	return any_cut
+
+
+## The line of each wheel, with the wheels moved together onto the column boundaries of
+## `piece`. Pieces lie straight on the bench, so their columns run along its X.
+func _wheel_lines(piece: SheetMesh, a: Vector2, b: Vector2) -> Array[PackedVector2Array]:
+	var local := _local(piece, a)
+	var boundary := Vector3(CutLine.boundary_at(piece.sheet, local.x), 0.0, local.y)
+	var middle := (piece.global_transform.orthonormalized() * boundary).x
+	var lines: Array[PackedVector2Array] = []
+	for wheel in MultiWheelCutter.WHEELS:
+		var x := middle + MultiWheelCutter.offset(wheel, wheel_spacing * piece.sheet.cell_width)
+		lines.append(PackedVector2Array([Vector2(x, a.y), Vector2(x, b.y)]))
+	return lines
+
+
 ## Put the two pieces of `target` in its place, with the cut edge of each on the
 ## line. No other piece moves.
 func _split(target: SheetMesh, cut_pieces: Array[SheetModel], line: float, across: bool) -> void:
-	if selected == target:
-		selected = null
 	var axis := Vector3(0.0, 0.0, 1.0) if across else Vector3(1.0, 0.0, 0.0)
 	var sizes := [cut_pieces[0].length(), cut_pieces[1].length()]
 	if not across:
 		sizes = [cut_pieces[0].width(), cut_pieces[1].width()]
+	_replace(target, cut_pieces, [axis * (line - sizes[0] * 0.5), axis * (line + sizes[1] * 0.5)])
+
+
+## Put `parts` on the bench in place of `target`, with their middles at `places` in its frame.
+func _replace(target: SheetMesh, parts: Array[SheetModel], places: Array[Vector3]) -> void:
+	if selected == target:
+		selected = null
 	var frame_of := target.global_transform.orthonormalized()
 	pieces.erase(target)
 	remove_child(target)
 	target.queue_free()
-	_add_piece(cut_pieces[0], frame_of * (axis * (line - sizes[0] * 0.5)))
-	_add_piece(cut_pieces[1], frame_of * (axis * (line + sizes[1] * 0.5)))
+	for i in parts.size():
+		_add_piece(parts[i], frame_of * places[i])
 
 
 ## Dry every piece on the open bench.
@@ -387,6 +471,54 @@ func _piece_at(point: Vector2) -> SheetMesh:
 		if WavyEdge.has_point(piece.sheet, _local(piece, point)):
 			return piece
 	return null
+
+
+## Show what a release would cut now.
+func _show_cut() -> void:
+	if _tool == Tool.MULTI_WHEEL:
+		_show_tracks()
+	else:
+		_show_ruler()
+
+
+## Stand the cutter at the pointer with a track from the press behind each wheel. Each wheel
+## stands on the line that it will cut in the piece that it lies over most; a wheel beside the
+## dough keeps the spacing from the piece that all the wheels lie over most.
+func _show_tracks() -> void:
+	var b := CutLine.along_end(_press, _pointer)
+	var xs := PackedFloat64Array()
+	for wheel in MultiWheelCutter.WHEELS:
+		xs.append(_press.x + MultiWheelCutter.offset(wheel, wheel_spacing * SPACING_STEP))
+	var beside := xs.duplicate()
+	var most := 0.0
+	var most_under := PackedFloat64Array()
+	most_under.resize(MultiWheelCutter.WHEELS)
+	var top := 0.0
+	for piece in pieces:
+		var lines := _wheel_lines(piece, _press, b)
+		var total := 0.0
+		for wheel in lines.size():
+			var la := _local(piece, lines[wheel][0])
+			var covered := CutLine.overlap(piece.sheet, la, _local(piece, lines[wheel][1]))
+			total += covered
+			if covered > most_under[wheel]:
+				most_under[wheel] = covered
+				xs[wheel] = lines[wheel][0].x
+		if total > 0.0:
+			top = maxf(top, piece.sheet.thickest())
+		if total > most:
+			most = total
+			for wheel in lines.size():
+				beside[wheel] = lines[wheel][0].x
+	for wheel in xs.size():
+		if most_under[wheel] == 0.0:
+			xs[wheel] = beside[wheel]
+	var middle := xs[MultiWheelCutter.WHEELS / 2]
+	for wheel in xs.size():
+		xs[wheel] -= middle
+	_multi_wheel.set_wheels(xs)
+	_multi_wheel.set_track(_press.y - b.y, maxf(0.0, top - RULER_HEIGHT))
+	_place_tool(_tool, Vector2(middle, b.y), 0.0)
 
 
 ## Lay the ruler from the press to the snapped pointer, with its edge on the line

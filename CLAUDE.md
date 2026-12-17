@@ -18,6 +18,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh ent
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh extruder
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh multi_wheel
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh pinking
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh sim
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh roller
@@ -76,8 +77,12 @@ In free sale, 레시피북 opens the recipe book over the workbench; bench input
 The book is an open hardcover spread: the left page lists the forms of one chapter in slots with the progress, and the right page shows the selected form; click a slot to open it.
 A recorded form shows its illustration and a red seal; a form not yet recorded shows a brown silhouette in a dashed slot.
 Filled groups of forms open tools: `PastaBook` derives them from the recorded forms, and the save does not store them.
-The multi-wheel cutter has no control yet, and customers do not recognize 파르팔레 yet.
-When the five chapter 1 forms are recorded, free sale shows 핑킹 휠 beside 파스타 커터, and the delivery that records the fifth form says so.
+Customers do not recognize 파르팔레 yet.
+When the three cut forms are recorded, free sale shows 다중 휠 커터 under 파스타 커터, with − and + for the spacing of its wheels: 5 to 40 mm in steps of 5 mm, which is one cell.
+The multi-wheel cutter cuts only along the sheet: one drag cuts a straight line under each of its five wheels, with the middle wheel where the drag starts, and makes up to four ribbons as wide as the spacing.
+Each line follows the rules of a knife cut along the sheet, so a wheel beside the dough cuts nothing; the tracks behind the wheels show the lines before the release.
+The spacing is not saved.
+When the five chapter 1 forms are recorded, free sale shows 핑킹 휠 beside 파스타 커터, and the delivery that records the fifth form says so; one line names both tools when that form opens both.
 The pinking wheel cuts as the knife does and leaves a wavy edge on both pieces; only one tool is in hand at a time, and the next customer, a view change, or a reset puts it down.
 Neither tool makes a cut that would run through the teeth of a wavy edge, less than about 1.8 mm from it; a pinking cut beside a pinking cut is allowed because the teeth are parallel.
 A lasagna-size sheet with both long sides wavy is 라자녜 리체, and a tagliatelle-width ribbon with both long sides wavy is 레지네테; any other wavy side leaves the basic form as it is.
