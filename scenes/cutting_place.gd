@@ -27,6 +27,8 @@ enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL }
 ##   cut of the knife, so a wheel beside the dough cuts nothing.
 ## - Without a tool, a press on a piece takes it; released off the bench, it is
 ##   gone, and released on the bench it goes back where it lay.
+## - In free sale, a stationary press pleats one piece. Moving the hand or releasing
+##   early flattens it again and a completed pinch stays in the dough.
 
 const LAY_OUT_FRAMES := 45
 ## How high the hands carry the sheet on the way.
@@ -48,6 +50,8 @@ const RULER_HEIGHT := 0.001
 const SPACING_STEP := 0.005
 const DEFAULT_SPACING := 2
 const MAX_SPACING := 8
+const PINCH_DRAG_DISTANCE := 0.003
+const PINCH_SECONDS := 0.55
 
 ## Where a laid-out sheet is centered, and the bench top, both in (X, Z).
 var center := Vector2.ZERO
@@ -77,6 +81,8 @@ var _dragged: SheetMesh = null
 var _drag_start := Vector3.ZERO
 var _drag_press := Vector2.ZERO
 var _drag_pointer := Vector2.ZERO
+## Negative while the hand is only dragging.
+var _pinch_elapsed := -1.0
 
 
 func _init() -> void:
@@ -88,6 +94,11 @@ func _init() -> void:
 	add_child(_wheel)
 	_multi_wheel.hide()
 	add_child(_multi_wheel)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _pinch_elapsed >= 0.0:
+		release()
 
 
 ## The taken tool follows the pointer at bench point `point` while no cut runs; it
@@ -161,6 +172,7 @@ func clear() -> void:
 	selected = null
 	_cutting = false
 	_dragged = null
+	_pinch_elapsed = -1.0
 	_moving = null
 	_move_frames_left = 0
 	_ruler.hide()
@@ -229,7 +241,14 @@ func laid_line(across: bool, meters: float, beyond: float = 0.02) -> PackedVecto
 
 
 ## Move a sheet that is laid out one frame on.
-func frame() -> void:
+func frame(delta := 0.0) -> void:
+	if _pinch_elapsed >= 0.0 and _pinch_elapsed < PINCH_SECONDS:
+		_pinch_elapsed = minf(_pinch_elapsed + delta, PINCH_SECONDS)
+		if _pinch_elapsed == PINCH_SECONDS:
+			_dragged.sheet.pinched = true
+			if not _dragged.sheet.pinched:
+				_pinch_elapsed = -1.0
+		_dragged.show_pinch(maxf(0.0, _pinch_elapsed) / PINCH_SECONDS)
 	if _move_frames_left <= 0:
 		return
 	_move_frames_left -= 1
@@ -248,8 +267,8 @@ func frame() -> void:
 ## A press at bench point `point` (not finite off the bench plane). With a tool
 ## it starts the ruler while any piece lies here; without one, a press on a piece
 ## takes the piece. Returns true when the press was taken.
-func press(point: Vector2, taken: Tool) -> bool:
-	if not point.is_finite() or pieces.is_empty():
+func press(point: Vector2, taken: Tool, allow_pinch := false) -> bool:
+	if busy() or not point.is_finite() or pieces.is_empty():
 		return false
 	if taken != Tool.NONE:
 		_cutting = true
@@ -268,14 +287,34 @@ func press(point: Vector2, taken: Tool) -> bool:
 	_drag_start = piece.position
 	_drag_press = point
 	_drag_pointer = point
+	if allow_pinch and piece.sheet.can_pinch:
+		_pinch_elapsed = 0.0
 	return true
+
+
+func cancel_pinch_after_motion(point: Vector2) -> void:
+	if (
+		_pinch_elapsed >= 0.0
+		and _pinch_elapsed < PINCH_SECONDS
+		and (not point.is_finite() or point.distance_to(_drag_press) > PINCH_DRAG_DISTANCE)
+	):
+		_cancel_pinch()
+
+
+func _cancel_pinch() -> void:
+	if _pinch_elapsed >= 0.0 and _pinch_elapsed < PINCH_SECONDS:
+		_dragged.show_pinch(0.0)
+	_pinch_elapsed = -1.0
 
 
 func motion(point: Vector2) -> void:
 	if _cutting and point.is_finite():
 		_pointer = point
 		_show_cut()
-	elif _dragged != null:
+	elif _dragged != null and _pinch_elapsed < PINCH_SECONDS:
+		cancel_pinch_after_motion(point)
+		if _pinch_elapsed >= 0.0:
+			return
 		_drag_pointer = point
 		if point.is_finite():
 			var moved := point - _drag_press
@@ -297,6 +336,7 @@ func release() -> void:
 		hover(_pointer, _tool)
 	elif _dragged != null:
 		var piece := _dragged
+		_cancel_pinch()
 		_dragged = null
 		if _drag_pointer.is_finite() and bench.has_point(_drag_pointer):
 			piece.position = _drag_start
@@ -465,10 +505,14 @@ func _piece_at(point: Vector2) -> SheetMesh:
 	# (SEAM) still takes one.
 	for piece in pieces:
 		var drawn := piece.to_local(Vector3(point.x, 0.0, point.y))
-		if WavyEdge.has_point(piece.sheet, Vector2(drawn.x, drawn.z)):
+		var outline_point := Vector2(drawn.x, drawn.z)
+		if piece.sheet.pinched:
+			var size := Vector2(piece.sheet.width(), piece.sheet.length())
+			outline_point = SheetVisual.flat_outline_point(outline_point, size)
+		if WavyEdge.has_point(piece.sheet, outline_point):
 			return piece
 	for piece in pieces:
-		if WavyEdge.has_point(piece.sheet, _local(piece, point)):
+		if not piece.sheet.pinched and WavyEdge.has_point(piece.sheet, _local(piece, point)):
 			return piece
 	return null
 

@@ -53,6 +53,8 @@ static func boundary_at(sheet: SheetModel, x: float) -> float:
 ## Length of the line over the dough of the piece; 0 when it misses. Cells outside
 ## the outline (the corners of a round end) do not count.
 static func overlap(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
+	if sheet.pinched:
+		return 0.0
 	var half := Vector2(sheet.width(), sheet.length()) * 0.5
 	var covered := 0.0
 	if runs_across(a, b):
@@ -79,6 +81,8 @@ static func overlap(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
 
 ## Total length of dough along the full cut line across or along `sheet`.
 static func cut_span(sheet: SheetModel, a: Vector2, b: Vector2) -> float:
+	if sheet.pinched:
+		return 0.0
 	var half := Vector2(sheet.width(), sheet.length()) * 0.5
 	var total := 0.0
 	if runs_across(a, b):

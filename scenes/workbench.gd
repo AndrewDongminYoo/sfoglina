@@ -444,7 +444,7 @@ func _physics_process(_delta: float) -> void:
 
 
 func _frame() -> void:
-	_cutting.frame()
+	_cutting.frame(GRID_STEP)
 	if _feed_frames_left > 0:
 		_animate_feed_again()
 		_place_sheet()
@@ -515,7 +515,9 @@ func _input(event: InputEvent) -> void:
 				_cutting.motion(_bench_point(button.position))
 			_release()
 	elif event is InputEventMouseMotion:  # Before the panel takes it.
-		_cutting.hover(_bench_point(event.position), _tool_in_hand())
+		var point := _bench_point(event.position)
+		_cutting.cancel_pinch_after_motion(point)
+		_cutting.hover(point, _tool_in_hand())
 
 
 func _unhandled_input(event: InputEvent) -> void:

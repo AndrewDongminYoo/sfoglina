@@ -39,9 +39,10 @@ const REORDER_REASONS := {
 	"too_thin": "지난번 면보다 얇아요.",
 	"too_wide": "지난번 면보다 폭이 넓어요.",
 }
-## Edge refusals by the reason of FreeSale: the sides that differ, and how many of them are
-## wavy on the piece to match. They follow "먼저 담은 면처럼" or "지난번 면처럼".
-const EDGE_REASONS := {
+## Pinch and edge refusals follow "먼저 담은 면처럼" or "지난번 면처럼".
+const FINISH_REASONS := {
+	"needs_flat": "가운데가 집히지 않은 면을 골라 주세요.",
+	"needs_pinch": "가운데를 집은 면을 골라 주세요.",
 	"wavy_long_0": "긴 두 변이 모두 곧아야 해요.",
 	"wavy_long_1": "긴 변은 한쪽만 물결 모양이어야 해요.",
 	"wavy_long_2": "긴 두 변이 모두 물결 모양이어야 해요.",
@@ -54,6 +55,7 @@ const BOTH_OPEN_LINE := "다중 휠 커터와 핑킹 휠이 열렸어요."
 const CUTTER_OPEN_LINE := "이제 다중 휠 커터를 쓸 수 있어요."
 const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
 const SHAPE_REACTIONS := {
+	"farfalle": "이건 파르팔레군요? 딱 좋네요!",
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
 	"lasagne_ricce": "이건 라자녜 리체군요? 딱 좋네요!",
 	"linguine": "이건 링귀니군요? 딱 좋네요!",
@@ -65,8 +67,8 @@ const SHAPE_REACTIONS := {
 
 
 static func refusal(reason: String, is_reorder: bool) -> String:
-	if EDGE_REASONS.has(reason):
-		return "%s 면처럼 %s" % ["지난번" if is_reorder else "먼저 담은", EDGE_REASONS[reason]]
+	if FINISH_REASONS.has(reason):
+		return "%s 면처럼 %s" % ["지난번" if is_reorder else "먼저 담은", FINISH_REASONS[reason]]
 	if is_reorder and REORDER_REASONS.has(reason):
 		return REORDER_REASONS[reason]
 	if REASONS.has(reason):
@@ -108,8 +110,10 @@ static func _request(free_sale: SaleModel.FreeSale) -> String:
 			var b_ref := free_sale.requested.bundle_reference
 			return "%s · 길이 %.1f cm" % [ExtruderModel.die_label(b_ref.die), b_ref.length * 100.0]
 		var profile := free_sale.requested.reference
-		var edges := edge_label(profile)
-		if edges != "":
+		var finish := edge_label(profile)
+		if profile.pinched:
+			finish += " · 가운데 집음" if finish != "" else "가운데 집음"
+		if finish != "":
 			# As many lines as a straight product, so the delivery button stays on screen.
 			return (
 				"폭 %.2f × 길이 %.2f cm · %.2f mm\n%s · %s"
@@ -118,7 +122,7 @@ static func _request(free_sale: SaleModel.FreeSale) -> String:
 					profile.length * 100.0,
 					profile.mean_thickness * 1000.0,
 					outline_label(profile.coverage),
-					edges
+					finish
 				]
 			)
 		return (
@@ -144,7 +148,7 @@ static func _request(free_sale: SaleModel.FreeSale) -> String:
 
 ## The counter text: the request, the bag weight, and the accounts.
 static func free_order(free_sale: SaleModel.FreeSale) -> String:
-	var minimum := SaleModel.FreeSale.MINIMUM_GRAMS
+	var minimum := free_sale.minimum_bag_grams()
 	var grams := free_sale.packed_grams
 	if not free_sale.delivered and not free_sale.can_deliver():
 		grams = minf(grams, minimum - 0.1)
@@ -189,8 +193,18 @@ static func edge_label(profile: SaleModel.PieceProfile) -> String:
 	return "" if sides.is_empty() else "%s 물결" % "·".join(sides)
 
 
-static func selected_sheet(sheet: SheetModel) -> String:
-	return "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(sheet)
+static func delivery_label(free_sale: SaleModel.FreeSale) -> String:
+	var minimum := roundi(free_sale.minimum_bag_grams() * SaleModel.FreeSale.PRICE_PER_GRAM)
+	return "손님에게 건네기 · %d" % maxi(minimum, free_sale.current_bag_price())
+
+
+static func selected_sheet(sheet: SheetModel, show_pinch_hint := false) -> String:
+	var label := "선택한 면 · 약 %.1f g" % SaleModel.FreeSale.grams(sheet)
+	if sheet.pinched:
+		return label + " · 가운데 집음"
+	if show_pinch_hint:
+		return label + "\n도구를 내려놓고 길게 눌러 가운데 집기"
+	return label
 
 
 static func selected_bundle(bundle: ExtruderModel.ExtrudedBundle) -> String:

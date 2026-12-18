@@ -20,6 +20,7 @@ extends RefCounted
 const SEE_THROUGH_FROM := 0.0012
 const SEE_THROUGH_FULL := 0.0004
 const MAX_SEE_THROUGH := 0.55
+const PINCH_CONTRACTION := 0.78
 
 ## Neighbors an empty cell takes its state from, nearest first.
 const _NEIGHBORS: Array[Vector2i] = [
@@ -158,6 +159,54 @@ static func build_mesh_arrays(grid: SagGrid) -> Array:
 	arrays[Mesh.ARRAY_TEX_UV2] = out["uv2s"]
 	arrays[Mesh.ARRAY_COLOR] = out["colors"]
 	return arrays
+
+
+## Draw the long edges together at the waist and raise ridges across the narrow side.
+## Apply the same movement to both faces and the walls so the wavy ends remain closed.
+static func pleat(arrays: Array, size: Vector2, progress: float) -> void:
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var along_z := size.y >= size.x
+	var width := minf(size.x, size.y)
+	var waist := _pinch_waist(size)
+	for i in range(0, vertices.size(), 3):
+		var moved := false
+		for j in range(i, i + 3):
+			var point := vertices[j]
+			var along := point.z if along_z else point.x
+			if absf(along) >= waist:
+				continue
+			var across := point.x if along_z else point.z
+			var weight := progress * (1.0 - smoothstep(0.0, waist, absf(along)))
+			var ridge := 0.5 + 0.5 * cos(TAU * 2.0 * across / width)
+			point.y += (0.001 + 0.004 * ridge) * weight
+			if along_z:
+				point.x *= 1.0 - PINCH_CONTRACTION * weight
+			else:
+				point.z *= 1.0 - PINCH_CONTRACTION * weight
+			vertices[j] = point
+			moved = true
+		if moved:
+			var normal := (vertices[i + 2] - vertices[i]).cross(vertices[i + 1] - vertices[i])
+			if normal.length_squared() > 0.0:
+				normal = normal.normalized()
+				for j in range(i, i + 3):
+					normals[j] = normal
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+
+
+## Map a point on the bench back to the flat shape's outline after a completed pinch.
+static func flat_outline_point(point: Vector2, size: Vector2) -> Vector2:
+	var along_z := size.y >= size.x
+	var along := point.y if along_z else point.x
+	var weight := 1.0 - smoothstep(0.0, _pinch_waist(size), absf(along))
+	var scale := 1.0 - PINCH_CONTRACTION * weight
+	return Vector2(point.x / scale, point.y) if along_z else Vector2(point.x, point.y / scale)
+
+
+static func _pinch_waist(size: Vector2) -> float:
+	return minf(maxf(size.x, size.y) * 0.45, 0.016)
 
 
 ## Opacity of a sheet of `thickness` in the air.

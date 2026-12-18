@@ -7,6 +7,10 @@ const LASAGNA_SHORT_MAX := 0.081
 const LASAGNA_LONG_MIN := 0.189
 const LASAGNA_LONG_MAX := 0.241
 const RIBBON_THICKNESS_LIMIT := 0.0012
+const FARFALLE_LONG_MIN := 0.040
+const FARFALLE_LONG_MAX := 0.050
+const FARFALLE_SHORT_MIN := 0.020
+const FARFALLE_SHORT_MAX := 0.025
 ## The form that a basic form becomes when both of its long sides are wavy.
 const WAVY_FORMS := {"lasagna": "lasagne_ricce", "tagliatelle": "reginette"}
 const RIBBON_LONG_MIN := 0.179
@@ -45,9 +49,40 @@ static func recognize_pasta(sheet: SheetModel) -> String:
 
 ## The name of `sheet`, which has the size of the basic form `form`.
 static func _named_form(sheet: SheetModel, form: String) -> String:
+	if sheet != null and sheet.pinched:
+		return "farfalle" if _is_farfalle(sheet) else ""
 	if WAVY_FORMS.has(form) and PieceProfile.new(sheet).wavy_long == 2:
 		return WAVY_FORMS[form]
 	return form
+
+
+static func _is_farfalle(sheet: SheetModel) -> bool:
+	var bounds := footprint(sheet)
+	if not _is_filled_rectangle(sheet, bounds) or sheet.thickest() >= RIBBON_THICKNESS_LIMIT:
+		return false
+	var profile := PieceProfile.new(sheet)
+	if not (
+		profile.length >= FARFALLE_LONG_MIN - 1e-9
+		and profile.length <= FARFALLE_LONG_MAX + 1e-9
+		and profile.width >= FARFALLE_SHORT_MIN - 1e-9
+		and profile.width <= FARFALLE_SHORT_MAX + 1e-9
+		and profile.wavy_long == 0
+		and profile.wavy_short == 2
+	):
+		return false
+	var along_rows := bounds.size.y * sheet.cell_length >= bounds.size.x * sheet.cell_width
+	var first_side := SheetModel.Border.FIRST_ROW if along_rows else SheetModel.Border.FIRST_COLUMN
+	var start := (
+		sheet.cut_from.x + bounds.position.x * sheet.cell_width
+		if along_rows
+		else sheet.cut_from.y + bounds.position.y * sheet.cell_length
+	)
+	# Cut spans store meters in Vector2. Allow rounding at a shared boundary.
+	for side in [first_side, first_side + 1]:
+		var span := sheet.cut_span[side]
+		if span.x > start + 1e-7 or span.y < start + profile.width - 1e-7:
+			return false
+	return true
 
 
 ## The form that the occupied bounds, outline, and thickness give, whatever the edges are.
@@ -115,7 +150,7 @@ static func _lasagna_form_reason(sheet: SheetModel) -> String:
 		and long_side <= LASAGNA_LONG_MAX + 1e-9
 	):
 		return "size"
-	if not _is_filled_rectangle(sheet, bounds):
+	if sheet.pinched or not _is_filled_rectangle(sheet, bounds):
 		return "rectangle"
 	return ""
 
@@ -190,6 +225,7 @@ class PieceProfile:
 	var coverage: float
 	var length: float
 	var mean_thickness: float
+	var pinched := false
 	## How many of the two long sides and of the two short sides are wavy.
 	var wavy_long := 0
 	var wavy_short := 0
@@ -212,6 +248,7 @@ class PieceProfile:
 		coverage = float(cells) / float(bounds.x * bounds.y)
 		length = maxf(across, along)
 		mean_thickness = thickness / cells
+		pinched = sheet.pinched
 		var rows := sheet.wavy[SheetModel.Border.FIRST_ROW] + sheet.wavy[SheetModel.Border.LAST_ROW]
 		var columns := (
 			sheet.wavy[SheetModel.Border.FIRST_COLUMN] + sheet.wavy[SheetModel.Border.LAST_COLUMN]
@@ -273,7 +310,7 @@ class FreeSale:
 	## The chance that a customer asks for an earlier product in place of a nameable bag.
 	const RETURN_CHANCE := 0.3
 
-	const BAG_PRICE := 500
+	const FARFALLE_MINIMUM_GRAMS := 10.0
 	const PRICE_PER_GRAM := 25.0
 	const DOUGH_COST := 100
 	const EXTRUDER_PRICE := 1500
@@ -353,6 +390,9 @@ class FreeSale:
 
 	func current_bag_price() -> int:
 		return roundi(packed_grams * PRICE_PER_GRAM)
+
+	func minimum_bag_grams() -> float:
+		return FARFALLE_MINIMUM_GRAMS if recognized_shape == "farfalle" else MINIMUM_GRAMS
 
 	func balance() -> int:
 		return revenue - expenses - extruder_cost
@@ -547,7 +587,7 @@ class FreeSale:
 		return (
 			not delivered
 			and not _is_reserved(product_name)
-			and packed_grams >= MINIMUM_GRAMS - 0.00001
+			and packed_grams >= minimum_bag_grams() - 0.00001
 			and (not _requires_named_piece(product_name) or _bag_can_be_named)
 		)
 
@@ -566,7 +606,7 @@ class FreeSale:
 		elif is_reorder() and requested != null:
 			requested.last_sold = _sale_sequence
 		delivered = true
-		last_sale_price = maxi(BAG_PRICE, current_bag_price())
+		last_sale_price = current_bag_price()
 		revenue += last_sale_price
 		return true
 
@@ -586,6 +626,7 @@ class FreeSale:
 					"coverage": ref.coverage,
 					"length": ref.length,
 					"mean_thickness": ref.mean_thickness,
+					"pinched": ref.pinched,
 					"wavy_long": ref.wavy_long,
 					"wavy_short": ref.wavy_short,
 					"width": ref.width,
@@ -753,6 +794,9 @@ class FreeSale:
 				profile.set(key, float(value))
 			if profile.coverage > 1.0:
 				return null
+			if not piece.get("pinched") is bool:
+				return null
+			profile.pinched = piece["pinched"]
 			for key in ["wavy_long", "wavy_short"]:
 				var count: Variant = piece.get(key)
 				if not (_is_whole(count) and count >= 0 and count <= 2):
@@ -830,7 +874,12 @@ class FreeSale:
 				return axis[2] if diff < 0 else axis[3]
 		if absf(profile.coverage - _reference.coverage) > COVERAGE_TOLERANCE + 1e-9:
 			return "different_outline"
-		return _edge_reason(profile, _reference)
+		return _finish_reason(profile, _reference)
+
+	static func _finish_reason(profile: PieceProfile, reference: PieceProfile) -> String:
+		if profile.pinched != reference.pinched:
+			return "needs_pinch" if reference.pinched else "needs_flat"
+		return _edge_reason(profile, reference)
 
 	## Why the wavy sides differ from the reference: the sides that differ and how many of
 	## them the reference has wavy, as "wavy_long_2". Empty when they match.
@@ -875,7 +924,7 @@ class FreeSale:
 			and _dimension_mismatch(profile.length, reference.length) == 0
 			and _dimension_mismatch(profile.mean_thickness, reference.mean_thickness) == 0
 			and absf(profile.coverage - reference.coverage) <= COVERAGE_TOLERANCE + 1e-9
-			and _edge_reason(profile, reference) == ""
+			and _finish_reason(profile, reference) == ""
 		)
 
 	static func matches_bundle_profile(

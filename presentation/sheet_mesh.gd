@@ -14,6 +14,7 @@ var grid: SagGrid
 var bench_front_z := -INF
 var _texture: ImageTexture
 var _material := ShaderMaterial.new()
+var _before_pinch: ArrayMesh
 
 
 func _init() -> void:
@@ -47,8 +48,25 @@ func refresh_state() -> void:
 
 
 func redraw() -> void:
+	_draw(SheetVisual.build_mesh_arrays(grid), 1.0 if sheet.pinched else 0.0)
+
+
+func show_pinch(progress: float) -> void:
+	if progress == 0.0:
+		if _before_pinch != null:
+			mesh = _before_pinch
+			_before_pinch = null
+		return
+	if _before_pinch == null:
+		_before_pinch = mesh as ArrayMesh
+	_draw(_before_pinch.surface_get_arrays(0), smoothstep(0.0, 1.0, progress))
+	if progress == 1.0:
+		_before_pinch = null
+
+
+func _draw(arrays: Array, pinch: float) -> void:
+	if pinch > 0.0:
+		SheetVisual.pleat(arrays, Vector2(sheet.width(), sheet.length()), pinch)
 	var array_mesh := ArrayMesh.new()
-	array_mesh.add_surface_from_arrays(
-		Mesh.PRIMITIVE_TRIANGLES, SheetVisual.build_mesh_arrays(grid)
-	)
+	array_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh = array_mesh
