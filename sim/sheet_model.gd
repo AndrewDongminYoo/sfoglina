@@ -1,3 +1,4 @@
+# trunk-ignore-all(gdlint/max-public-methods): it is the only owner of the dough state.
 class_name SheetModel
 extends RefCounted
 

@@ -118,6 +118,7 @@ static func _basic_form(sheet: SheetModel) -> String:
 			and short_side <= PAPPARDELLE_SHORT_MAX + 1e-9
 		):
 			return "pappardelle"
+	# trunk-ignore(gdlint/max-returns): each return names one form.
 	return ""
 
 
@@ -195,6 +196,7 @@ static func _quality_reason(sheet: SheetModel) -> String:
 			return "broken"
 		if sheet.laminated[i] != 0:
 			return "layers"
+	# trunk-ignore(gdlint/max-returns): each return names one reason.
 	return ""
 
 
@@ -295,6 +297,7 @@ class NamedProduct:
 		return bundle_reference != null
 
 
+# trunk-ignore(gdlint/max-public-methods): it is the whole sale state of the shop.
 class FreeSale:
 	extends RefCounted
 
@@ -764,6 +767,7 @@ class FreeSale:
 			and restored.back().buyer == int(saved_customer)
 		):
 			return {}
+		# trunk-ignore(gdlint/max-returns): each guard refuses one kind of bad save data.
 		return {
 			"customer": int(saved_customer),
 			"requested": int(saved_requested),
@@ -818,6 +822,7 @@ class FreeSale:
 			reference.die = int(die)
 			reference.length = float(length)
 			return NamedProduct.new(saved_name, null, reference)
+		# trunk-ignore(gdlint/max-returns): each guard refuses one kind of bad save data.
 		return null
 
 	## JSON reads numbers as floats, and a float above 2^53 is not one exact whole number.

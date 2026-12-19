@@ -143,6 +143,7 @@ static func _request(free_sale: SaleModel.FreeSale) -> String:
 		if SHAPE_REACTIONS.has(free_sale.recognized_shape):
 			return SHAPE_REACTIONS[free_sale.recognized_shape]
 		return "고마워요! 집에서 맛있게 먹어 볼게요."
+	# trunk-ignore(gdlint/max-returns): each return is one customer line.
 	return "자유 판매"
 
 

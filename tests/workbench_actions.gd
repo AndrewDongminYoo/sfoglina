@@ -103,4 +103,5 @@ static func make_lasagna(scene: Node3D) -> SheetMesh:
 			and is_equal_approx(piece.sheet.width(), 0.075)
 		):
 			return piece
+	# trunk-ignore(gdlint/max-returns): each guard stops at the step that failed.
 	return null
