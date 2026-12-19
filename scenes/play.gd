@@ -1,9 +1,10 @@
 extends "res://scenes/workbench.gd"
 
 const BatchPack := preload("res://presentation/batch_pack.gd")
+const BenchPanel := preload("res://presentation/bench_panel.gd")
 const Counter := preload("res://presentation/sale_counter.gd")
-const ExtruderPanel := preload("res://presentation/extruder_panel.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
+const OrderPanel := preload("res://presentation/order_panel.gd")
 const PackFlight := preload("res://presentation/pack_flight.gd")
 const SaleCopy := preload("res://presentation/sale_copy.gd")
 const PLAY_CUTTING_VIEW: Array[Vector3] = [Vector3(0.26, 0.82, 0.79), Vector3(-0.06, 0.0, 0.30)]
@@ -14,8 +15,11 @@ const PACK_FLIGHT_FRAMES := PackFlight.FRAMES
 ## The shop save file; empty means no file I/O at all, which tests rely on.
 @export var save_path := ""
 @export var return_visits := false  # Off keeps the customer cycle fixed, which tests rely on.
+## The panels own their widgets; the widget members below are references to them.
+var _bench_panel := BenchPanel.new()
+var _order_panel := OrderPanel.new()
 var _book := PastaBook.new()
-var _book_button := Button.new()
+var _book_button := _bench_panel.book_button
 var _book_panel := PastaBookPanel.new()
 var _first_play_done := false
 var _shop_save: ShopSave
@@ -26,37 +30,36 @@ var _free_sale := SaleModel.FreeSale.new()
 var _extruder := ExtruderModel.new()
 var _extruder_rig := ExtruderRig.new()
 var _bench_rulers := BenchRulers.new()
-var _dough_button := Button.new()
-var _ruler_button := Button.new()
-var _wheel_button := Button.new()
-var _cutter_bar := MultiWheelBar.new()
-var _buy_extruder_button := Button.new()
-var _view_bar := HBoxContainer.new()
-var _roller_view_button := Button.new()
-var _bench_nav_button := Button.new()
-var _extruder_view_button := Button.new()
-var _view_button := Button.new()
-var _pack_button := Button.new()
-var _pack_all_button := Button.new()
-var _deliver_button := Button.new()
-var _next_order_button := Button.new()
-var _retry_order_button := Button.new()
-var _fold_button := Button.new()
-var _roller_controls: Array[Control] = []
-var _extruder_controls := ExtruderPanel.new()
-var _extruder_motor_button: Button
-var _extruder_cut_button: Button
-var _result := Label.new()
-var _order := Label.new()
-var _product_name := LineEdit.new()
-var _reorder_dialogue := RichTextLabel.new()
-var _selection := Label.new()
-var _counter := Counter.new()
-var _customer := HBoxContainer.new()
+var _dough_button := _bench_panel.dough_button
+var _ruler_button := _bench_panel.ruler_button
+var _wheel_button := _bench_panel.wheel_button
+var _cutter_bar := _bench_panel.cutter_bar
+var _buy_extruder_button := _bench_panel.buy_extruder_button
+var _view_bar := _bench_panel.view_bar
+var _roller_view_button := _bench_panel.roller_view_button
+var _bench_nav_button := _bench_panel.bench_nav_button
+var _extruder_view_button := _bench_panel.extruder_view_button
+var _view_button := _bench_panel.view_button
+var _pack_button := _bench_panel.pack_button
+var _pack_all_button := _bench_panel.pack_all_button
+var _deliver_button := _order_panel.deliver_button
+var _next_order_button := _order_panel.next_order_button
+var _retry_order_button := _bench_panel.retry_order_button
+var _fold_button := _bench_panel.fold_button
+var _extruder_controls := _bench_panel.extruder_controls
+var _extruder_motor_button := _extruder_controls.motor_button
+var _extruder_cut_button := _extruder_controls.cut_button
+var _result := _bench_panel.result
+var _order := _order_panel.order
+var _product_name := _order_panel.product_name
+var _reorder_dialogue := _order_panel.reorder_dialogue
+var _selection := _bench_panel.selection
+var _counter := _order_panel.counter
+var _customer := _order_panel
 var _measure := MeasuringRuler.new()
 var _outline := MeshInstance3D.new()
-var _guide := Label.new()
-var _guide_button := Button.new()
+var _guide := _bench_panel.guide
+var _guide_button := _bench_panel.guide_button
 var _second_order := false
 var _free_cutting_view := false
 var _extruder_view := false
@@ -84,130 +87,52 @@ func _build_world() -> void:
 func _build_panel() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	var controls := VBoxContainer.new()
-	controls.position = Vector2(20, 20)
-	controls.custom_minimum_size.x = 280
-	layer.add_child(controls)
-	var title := Label.new()
-	title.text = "생면 공방"
-	title.add_theme_font_size_override("font_size", 24)
-	controls.add_child(title)
-	_build_view_bar(controls)
-	controls.add_child(_roller_label)
-	for entry in [
-		[_fold_button, "반으로 접기", _fold],
-		[_letter_fold_button, "세 겹 접기", _letter_fold],
-		[_turn_button, "90° 돌리기", _turn],
-		[_feed_again_button, "다시 넣기", _feed_again],
-	]:
-		var button: Button = entry[0]
-		button.text = entry[1]
-		button.pressed.connect(entry[2])
-		controls.add_child(button)
+	_build_bench_panel()
+	layer.add_child(_bench_panel)
+	_order_panel.deliver_pressed.connect(_deliver)
+	_order_panel.next_order_pressed.connect(_start_next_order)
+	_order_panel.product_name_changed.connect(_product_name_changed)
+	layer.add_child(_order_panel)
+	layer.add_child(_save_notice)
+	_book_panel.closed.connect(_refresh_sale)
+	layer.add_child(_book_panel)
+	_load_shop()
+
+
+func _build_bench_panel() -> void:
 	_tool_buttons[CuttingPlace.Tool.PINKING_WHEEL] = _wheel_button
-	_lay_out_button.text = "펼치기"
-	controls.add_child(_lay_out_button)
-	var tool_row := HBoxContainer.new()
-	controls.add_child(tool_row)
-	_ruler_button.name = "BenchRulersToggle"
-	_ruler_button.toggle_mode = true
-	_ruler_button.toggled.connect(func(on: bool) -> void: _bench_rulers.visible = on)
-	for entry in [[_knife_button, "파스타 커터"], [_wheel_button, "핑킹 휠"], [_ruler_button, "재단자"]]:
-		entry[0].text = entry[1]
-		entry[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tool_row.add_child(entry[0])
-	_cutter_bar.attach(controls, _cutting, _tool_buttons)
-	_connect_cutting_controls()
-	_roller_controls = [
+	_bench_panel.build(
 		_roller_label,
-		_fold_button,
 		_letter_fold_button,
 		_turn_button,
 		_feed_again_button,
 		_lay_out_button,
-		tool_row,
-	]
-	for entry in [
-		[_dough_button, "FreeDough", "새 반죽 꺼내기 · %d" % SaleModel.FreeSale.DOUGH_COST, _buy_dough],
-		[
-			_buy_extruder_button,
-			"BuyExtruder",
-			"압출기 구매 · %d" % SaleModel.FreeSale.EXTRUDER_PRICE,
-			_buy_extruder,
-		],
-		[_view_button, "FreeBenchView", "", _toggle_free_view],
-		[_book_button, "PastaBook", "레시피북", _open_book],
-	]:
-		var btn: Button = entry[0]
-		btn.name = entry[1]
-		btn.text = entry[2]
-		btn.pressed.connect(entry[3])
-		controls.add_child(btn)
-	_build_extruder_panel(controls)
-	_guide_button.name = "OrderGuideToggle"
-	_guide_button.toggle_mode = true
-	_guide_button.toggled.connect(_refresh_guide.unbind(1))
-	controls.add_child(_guide_button)
-	_guide.name = "FirstSaleGuide"
-	_guide.custom_minimum_size.x = 280
-	_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_guide.add_theme_font_size_override("font_size", 16)
-	controls.add_child(_guide)
-	controls.add_child(_selection)
-	for entry in [
-		[_pack_button, "PackSelected", "선택한 면 봉투에 담기", _pack_selected],
-		[_pack_all_button, "PackMatching", "비슷한 면 모두 담기", _pack_matching],
-	]:
-		var btn: Button = entry[0]
-		btn.name = entry[1]
-		btn.text = entry[2]
-		btn.pressed.connect(entry[3])
-		controls.add_child(btn)
-	_result.custom_minimum_size.x = 280
-	_result.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	controls.add_child(_result)
-	_retry_order_button.name = "RetryOrder"
-	_retry_order_button.text = Guide.RETRY_ORDER_LABEL
-	_retry_order_button.tooltip_text = "작업대의 면을 치우고 이번 주문을 새 반죽으로 시작해요."
-	_retry_order_button.pressed.connect(_retry_order)
-	controls.add_child(_retry_order_button)
-	var reset := Button.new()
-	reset.text = "처음부터"
-	reset.pressed.connect(_reset)
-	controls.add_child(reset)
-	_customer.position = Vector2(744, 520)
-	_customer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_customer.add_theme_constant_override("separation", 14)
-	layer.add_child(_customer)
-	# The order sits below the lowest part of the crank sweep.
-	var order_margin := MarginContainer.new()
-	order_margin.add_theme_constant_override("margin_top", 26)
-	order_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_customer.add_child(order_margin)
-	var order_panel := VBoxContainer.new()
-	order_panel.custom_minimum_size.x = 274
-	order_panel.add_theme_constant_override("separation", 2)
-	order_margin.add_child(order_panel)
-	_reorder_dialogue.custom_minimum_size.y = 46
-	order_panel.add_child(_reorder_dialogue)
-	_order.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_order.add_theme_constant_override("line_spacing", 0)
-	_order.add_theme_font_size_override("font_size", 14)
-	order_panel.add_child(_order)
-	_product_name.name = "ProductName"
-	_product_name.placeholder_text = "상품 이름 (선택)"
-	_product_name.text_changed.connect(_product_name_changed)
-	order_panel.add_child(_product_name)
-	_deliver_button.text = "손님에게 건네기"
-	_deliver_button.pressed.connect(_deliver)
-	order_panel.add_child(_deliver_button)
-	_next_order_button.name = "NextOrder"
-	_next_order_button.pressed.connect(_start_next_order)
-	order_panel.add_child(_next_order_button)
-	_customer.add_child(_counter)
-	layer.add_child(_save_notice)
-	_book_panel.closed.connect(_refresh_sale)
-	layer.add_child(_book_panel)
+		_cutting,
+		_tool_buttons
+	)
+	_connect_cutting_controls()
+	_letter_fold_button.pressed.connect(_letter_fold)
+	_turn_button.pressed.connect(_turn)
+	_feed_again_button.pressed.connect(_feed_again)
+	_bench_panel.book_pressed.connect(_open_book)
+	_bench_panel.buy_extruder_pressed.connect(_buy_extruder)
+	_bench_panel.dough_pressed.connect(_buy_dough)
+	_bench_panel.fold_pressed.connect(_fold)
+	_bench_panel.free_view_pressed.connect(_toggle_free_view)
+	_bench_panel.guide_toggled.connect(_refresh_guide)
+	_bench_panel.pack_matching_pressed.connect(_pack_matching)
+	_bench_panel.pack_pressed.connect(_pack_selected)
+	_bench_panel.reset_pressed.connect(_reset)
+	_bench_panel.retry_order_pressed.connect(_retry_order)
+	_bench_panel.rulers_toggled.connect(func(on: bool) -> void: _bench_rulers.visible = on)
+	_bench_panel.view_selected.connect(_set_view)
+	_extruder_controls.die_selected.connect(_extruder_set_die)
+	_extruder_controls.load_pressed.connect(_extruder_load)
+	_extruder_controls.motor_toggled.connect(_extruder_toggle_motor)
+	_extruder_controls.cut_pressed.connect(_extruder_cut)
+
+
+func _load_shop() -> void:
 	_free_sale.rng = SaleModel.FreeSale.random_source() if return_visits else null
 	if not save_path.is_empty():
 		_shop_save = ShopSave.new(save_path)
@@ -217,38 +142,10 @@ func _build_panel() -> void:
 		_save_notice.refresh(_shop_save)
 
 
-func _build_view_bar(parent: VBoxContainer) -> void:
-	_view_bar.name = "ViewBar"
-	_view_bar.hide()
-	parent.add_child(_view_bar)
-	for entry in [
-		[_roller_view_button, "RollerNav", "롤러", _set_view.bind(false, false)],
-		[_bench_nav_button, "BenchNav", "작업대", _set_view.bind(false, true)],
-		[_extruder_view_button, "ExtruderView", "압출기", _set_view.bind(true, false)],
-	]:
-		var btn: Button = entry[0]
-		btn.name = entry[1]
-		btn.text = entry[2]
-		btn.toggle_mode = true
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.pressed.connect(entry[3])
-		_view_bar.add_child(btn)
-
-
 func _on_discard(node: Node3D) -> void:
 	_pack_flights.start_discard(self, node)
 	_audio.play_discard()
 	_refresh_sale()
-
-
-func _build_extruder_panel(parent: VBoxContainer) -> void:
-	_extruder_motor_button = _extruder_controls.motor_button
-	_extruder_cut_button = _extruder_controls.cut_button
-	_extruder_controls.die_selected.connect(_extruder_set_die)
-	_extruder_controls.load_pressed.connect(_extruder_load)
-	_extruder_controls.motor_toggled.connect(_extruder_toggle_motor)
-	_extruder_controls.cut_pressed.connect(_extruder_cut)
-	parent.add_child(_extruder_controls)
 
 
 func _reset() -> void:
@@ -868,7 +765,7 @@ func _refresh_sale() -> void:
 	var selected_bundle := is_instance_valid(bundle_node) and _extruder_rig.bundles.has(bundle_node)
 	var selected := selected_sheet or selected_bundle
 	var free := _is_free_sale()
-	for ctrl in _roller_controls:
+	for ctrl in _bench_panel.roller_controls:
 		ctrl.visible = not _extruder_view
 	_extruder_controls.visible = free and _extruder_view
 	if _extruder_controls.visible:

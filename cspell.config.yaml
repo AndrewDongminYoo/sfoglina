@@ -9,6 +9,7 @@ ignorePaths:
   - "**/*.uid"
 words:
   - absf
+  - autowrap
   - bsearch
   - clampf
   - clampi
