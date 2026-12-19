@@ -8,6 +8,7 @@ The extruder and long pasta are described in `docs/specs/2026-12-05-extruder-lon
 The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
 Returning customers and customer rotation are described in `docs/specs/2026-12-07-returning-customers-design.md`.
 The second book chapter and the tools that the book opens are described in `docs/specs/2026-12-12-cutting-tools-design.md`.
+Filled pasta and the third book chapter are described in `docs/specs/2026-12-20-filled-pasta-design.md`; this design is approved and not implemented yet.
 
 ## Commands
 

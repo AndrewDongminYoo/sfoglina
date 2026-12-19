@@ -65,6 +65,7 @@ static func cutting(place: CuttingPlace, knife: bool, can_feed_again: bool) -> S
 			return "이 조각은 주문에 쓸 수 없어요.\n작업대에 남은 다른 면을 골라 주세요."
 	if knife:
 		return "자를 대듯 누른 채 끌었다 놓으면 잘려요.\n19~24 × 5.5~8 cm로 자른 뒤 파스타 커터를 내려놓고 면을 골라 주세요."
+	# trunk-ignore(gdlint/max-returns): each return is one guidance line.
 	return "파스타 커터를 눌러 면을 잘라 보세요.\n19~24 × 5.5~8 cm의 직사각형이면 돼요. 이미 맞는 면은 눌러 고르세요."
 
 
