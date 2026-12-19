@@ -17,9 +17,15 @@ concurrency:
 jobs:
   godot:
     runs-on: ubuntu-24.04
-    # The suites take about 15 minutes on a hosted runner; the cutting suite pushed
-    # them past a 15-minute limit.
+    # One job for all suites took 15 to 28 minutes, depending on the hosted runner. In the slowest
+    # run, sag took about 11 minutes, cutting and experiment together about 11, and the rest about 6.
     timeout-minutes: 30
+    strategy:
+      # A failure in one part must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        # scripts/check.sh defines the parts. A part that is missing here does not run in CI.
+        part: [cutting-experiment, rest, sag]
     env:
       GODOT_RELEASE: 4.7.2-stable
       # Reviewed checksum of the Standard Linux x86_64 archive; update it together with .godot-version.
@@ -37,8 +43,8 @@ jobs:
           unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/godot"
           printf 'GODOT_BIN=%s\n' "$RUNNER_TEMP/godot/${archive%.zip}" >> "$GITHUB_ENV"
       # Headless suites check the simulation and scene logic; they do not verify shader rendering or feel.
-      - name: Run every registered headless suite
-        run: scripts/check.sh all
+      - name: Run one part of the registered headless suites
+        run: scripts/check.sh part ${{ matrix.part }}
       - name: Show test logs
         if: failure()
         run: tail -n 40 build/check/*.log
@@ -46,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: godot-check-logs-${{ github.sha }}
+          name: godot-check-logs-${{ matrix.part }}-${{ github.sha }}
           path: build/check/
           if-no-files-found: warn
           retention-days: 7

@@ -40,7 +40,9 @@ trunk check
 ```
 
 Godot is not on PATH on this Mac, so set `GODOT_BIN`.
-`check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`, and CI runs it on Linux with the pinned Godot version.
+`check.sh all` runs every suite registered in `SUITES` in `tests/run_tests.gd`.
+CI runs the same suites on Linux with the pinned Godot version, in parallel jobs that each call `check.sh part <name>`.
+The parts are defined in `check.sh`, and the `rest` part runs every registered suite that no other part names; add a new part to the matrix in `.github/workflows/check.yml` too.
 `capture.sh` opens a window and saves one frame. Scene options are listed at the top of `scenes/sheet_preview.gd`.
 `build_assets.sh` rebuilds the pasta machine by default, the workbench and knife with the `workshop_props` target, and the extruder with the `pasta_extruder` target.
 The scripts in `tools/blender/` generate the checked-in GLBs with the version pinned in `.blender-version` so CI can import them without Blender.
