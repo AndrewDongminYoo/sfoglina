@@ -30,7 +30,7 @@ func _initialize() -> void:
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 1 and args[0] == "--list":
-		# check.sh all reads these lines; the suite list has no other copy.
+		# check.sh all and check.sh part read these lines; the suite list has no other copy.
 		for suite_name: String in SUITES:
 			print("SUITE: %s %s" % [suite_name, SUITES[suite_name]])
 		quit(0)

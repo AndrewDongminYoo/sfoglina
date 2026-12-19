@@ -3,11 +3,29 @@ set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_dir"
-if [[ $# -gt 1 ]]; then
-	echo "FAIL: usage is check.sh [suite|all]" >&2
+usage="usage is check.sh [suite|all|part sag|part cutting-experiment|part rest]"
+suite="${1:-sim}"
+# CI runs each part in its own job; the matrix in .github/workflows/check.yml must list every part.
+# Suites that take minutes are named here, and the rest part runs every other registered suite.
+sag_part=(sag)
+cutting_experiment_part=(cutting experiment)
+part=""
+part_suites=()
+if [[ $suite == "part" && $# -eq 2 ]]; then
+	part="$2"
+	case "$part" in
+	sag) part_suites=("${sag_part[@]}") ;;
+	cutting-experiment) part_suites=("${cutting_experiment_part[@]}") ;;
+	rest) ;;
+	*)
+		echo "FAIL: unknown part $part; $usage" >&2
+		exit 1
+		;;
+	esac
+elif [[ $suite == "part" || $# -gt 1 ]]; then
+	echo "FAIL: $usage" >&2
 	exit 1
 fi
-suite="${1:-sim}"
 
 godot_bin="${GODOT_BIN:-godot}"
 expected_version="$(tr -d '[:space:]' <.godot-version)"
@@ -42,7 +60,7 @@ run_suite() {
 
 run_engine build/check/import.log --import
 
-if [[ $suite != "all" ]]; then
+if [[ $suite != "all" && -z $part ]]; then
 	run_suite "$suite"
 	exit 0
 fi
@@ -78,12 +96,25 @@ for test_file in tests/test_*.gd; do
 	fi
 done
 
+if [[ $part == "rest" ]]; then
+	for name in "${suites[@]}"; do
+		if [[ " ${sag_part[*]} ${cutting_experiment_part[*]} " != *" $name "* ]]; then
+			part_suites+=("$name")
+		fi
+	done
+fi
+label="all"
+if [[ -n $part ]]; then
+	label="part $part"
+	suites=("${part_suites[@]}")
+fi
+
 for name in "${suites[@]}"; do
 	run_suite "$name" || failed+=("$name")
 done
 
 if ((${#failed[@]} > 0)); then
-	echo "FAIL: all failed: ${failed[*]}" >&2
+	echo "FAIL: $label failed: ${failed[*]}" >&2
 	exit 1
 fi
-echo "PASS: all suites=${#suites[@]} (${suites[*]})"
+echo "PASS: $label suites=${#suites[@]} (${suites[*]})"
