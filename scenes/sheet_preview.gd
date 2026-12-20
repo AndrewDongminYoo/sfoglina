@@ -59,6 +59,11 @@ extends "res://scenes/workbench.gd"
 ##                       its column 0 edge, both measured as it was laid out
 ##   --pinked-cuts=<lines>  as --cuts, after it, with the pinking wheel
 ##   --cut-closeup       look at the front of the laid-out sheet from near above
+##   --filled=<stage>    put two sheets of 8 × 16 cm for ravioli at the cutting place and look
+##                       at them from near: dollops (filling on the lower sheet), pressed
+##                       (covered, with one ring sealed and one half sealed), sound (one
+##                       piece stamped out and moved beside the sheet), or open (one piece
+##                       with air left inside and one whose filling the stamp cut)
 ##   --ruler=<line>      hold the knife on one more line, as --cuts, without
 ##                       letting go
 
@@ -115,6 +120,8 @@ func _ready() -> void:
 			_frame()
 	_capture_cuts(String(options.get("cuts", "")), false)
 	_capture_cuts(String(options.get("pinked-cuts", "")), true)
+	if options.has("filled"):
+		_capture_filled(String(options["filled"]))
 	if options.has("ruler"):
 		var line := _capture_line(String(options["ruler"]))
 		if line.is_empty() or not _cutting.press(line[0], CuttingPlace.Tool.KNIFE):
@@ -204,6 +211,54 @@ func _capture_cuts(lines: String, pinked: bool) -> void:
 		var line := _capture_line(step)
 		if line.is_empty() or not _cutting.cut(line[0], line[1], pinked):
 			printerr("FAIL: the cut %s did not cut" % step)
+
+
+## The --filled capture option. It works through FillingBench, as the hand does.
+func _capture_filled(stage: String) -> void:
+	if not stage in ["dollops", "pressed", "sound", "open"]:
+		printerr("FAIL: unknown stage %s for --filled" % stage)
+		return
+	var at := _cutting.center
+	# The stamp that cuts the second dollop needs room on the side of the first one.
+	var second := 0.06 if stage == "open" else 0.04
+	var dollops: Array[Vector2] = [at + Vector2(0.0, -0.04), at + Vector2(0.0, second)]
+	var sheets: Array[SheetMesh] = []
+	for x: float in [0.0, -0.1]:
+		var sheet := SheetModel.create(16, 32, CELL, 0.0008, 1.0, 1.0)
+		sheets.append(_cutting._add_piece(sheet, Vector3(at.x + x, 0.0, at.y)))
+	var bench := _cutting.filling
+	for dollop in dollops:
+		bench.press(dollop, CuttingPlace.Tool.FILLING)
+	if stage != "dollops":
+		bench.cover_with(sheets[1], at, at)
+		_capture_press(dollops[0], 1.0 if stage != "open" else 0.7)
+		_capture_press(dollops[1], 0.5 if stage != "open" else 1.0)
+	if stage == "sound":
+		_capture_stamp(dollops[0])
+	elif stage == "open":
+		_capture_stamp(dollops[0])
+		_capture_stamp(dollops[1] - Vector2(0.0, 0.025))
+	_camera.near = 0.001
+	_camera.position = Vector3(at.x - 0.04, 0.2, at.y + 0.17)
+	_camera.look_at(Vector3(at.x - 0.04, 0.0, at.y + 0.01))
+
+
+func _capture_press(dollop: Vector2, share: float) -> void:
+	_cutting.filling.press(dollop + Vector2(0.015, 0.0), CuttingPlace.Tool.PRESSING)
+	for step in 41:
+		var way := Vector2.from_angle(TAU * share * step / 40.0)
+		_cutting.filling.motion(dollop + way * 0.015)
+	_cutting.filling.release()
+	_cutting.filling.clear()
+
+
+func _capture_stamp(point: Vector2) -> void:
+	var before := _cutting.pieces.size()
+	_cutting.filling.press(point, CuttingPlace.Tool.ROUND_STAMP)
+	if _cutting.pieces.size() == before:
+		printerr("FAIL: the stamp at %s did nothing" % point)
+		return
+	_cutting.selected.position.x -= 0.09
 
 
 ## The ends of a --cuts or --ruler line on the laid-out sheet, or none.

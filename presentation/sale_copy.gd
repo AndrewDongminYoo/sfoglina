@@ -54,6 +54,7 @@ const WAVY_REACTION := "독특하고 예쁜 물결! 소스도 잘 배어 맛있�
 const BOTH_OPEN_LINE := "다중 휠 커터와 핑킹 휠이 열렸어요."
 const CUTTER_OPEN_LINE := "이제 다중 휠 커터를 쓸 수 있어요."
 const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
+const STAMP_OPEN_LINE := "이제 라비올리 스탬프를 쓸 수 있어요."
 const SHAPE_REACTIONS := {
 	"farfalle": "이건 파르팔레군요? 딱 좋네요!",
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
@@ -172,7 +173,7 @@ static func discovery_line(form: String) -> String:
 
 ## What a delivery that recorded `form` adds to the result: the discovery, and one line for
 ## what it opened, so that the column below stays on screen. `had` tells if the multi-wheel
-## cutter and the pinking wheel were open before.
+## cutter, the pinking wheel, and the ravioli stamp were open before.
 static func record_lines(form: String, had: Array, book: PastaBook) -> String:
 	var lines := "\n" + discovery_line(form)
 	var cutter: bool = book.multi_wheel_cutter_open() and not had[0]
@@ -181,6 +182,8 @@ static func record_lines(form: String, had: Array, book: PastaBook) -> String:
 		return lines + "\n" + BOTH_OPEN_LINE
 	if cutter:
 		return lines + "\n" + CUTTER_OPEN_LINE
+	if book.ravioli_stamp_open() and not had[2]:
+		return lines + "\n" + STAMP_OPEN_LINE
 	return lines + "\n" + WHEEL_OPEN_LINE if wheel else lines
 
 

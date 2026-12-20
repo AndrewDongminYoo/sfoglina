@@ -3,6 +3,7 @@ extends "res://scenes/workbench.gd"
 const BatchPack := preload("res://presentation/batch_pack.gd")
 const BenchPanel := preload("res://presentation/bench_panel.gd")
 const Counter := preload("res://presentation/sale_counter.gd")
+const FilledCopy := preload("res://presentation/filled_copy.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
 const OrderPanel := preload("res://presentation/order_panel.gd")
 const PackFlight := preload("res://presentation/pack_flight.gd")
@@ -82,6 +83,8 @@ func _build_world() -> void:
 	add_child(_extruder_rig)
 	add_child(_bench_rulers)
 	_cutting.piece_discarded.connect(_on_discard)
+	_cutting.filling.noticed.connect(_on_filling_noticed)
+	_cutting.filling.bundle_areas = _extruder_rig.bundle_areas
 
 
 func _build_panel() -> void:
@@ -146,6 +149,19 @@ func _on_discard(node: Node3D) -> void:
 	_pack_flights.start_discard(self, node)
 	_audio.play_discard()
 	_refresh_sale()
+
+
+func _on_filling_noticed(event: String) -> void:
+	_result.text = FilledCopy.LINES[event]
+	match event:
+		"covered":
+			_audio.play_fold()
+		"filled", "filling_taken":
+			_audio.play_pack()
+		"stamped", "stamped_air", "stamped_cut":
+			# The stamped piece is selected, so the bundle is not.
+			_extruder_rig.selected_bundle = null
+			_audio.play_cut()
 
 
 func _reset() -> void:
@@ -548,6 +564,10 @@ func _laid_sheet_to_feed() -> SheetMesh:
 
 
 func _feed_again() -> void:
+	var whole := _laid_sheet_to_feed()
+	if whole != null and whole.filled != null:
+		_on_filling_noticed("no_roll")
+		return
 	var returning := _is_laid_out()
 	super._feed_again()
 	if returning and not _is_laid_out():
@@ -618,6 +638,9 @@ func _pack_selected() -> bool:
 
 
 func _pack_sheet_piece(piece: SheetMesh) -> bool:
+	if piece.filled != null:
+		_on_filling_noticed("no_pack")
+		return false
 	var free := _is_free_sale()
 	var reason: String
 	if free:
@@ -736,7 +759,9 @@ func _deliver() -> bool:
 
 
 func _record_form(form: String) -> void:
-	var had := [_book.multi_wheel_cutter_open(), _book.pinking_wheel_open()]
+	var had := [
+		_book.multi_wheel_cutter_open(), _book.pinking_wheel_open(), _book.ravioli_stamp_open()
+	]
 	if _book.record(form):
 		_result.text += SaleCopy.record_lines(form, had, _book)
 
@@ -805,6 +830,7 @@ func _refresh_sale() -> void:
 	_book_button.visible = free
 	_wheel_button.visible = free and _book.pinking_wheel_open()
 	_cutter_bar.visible = free and not _extruder_view and _book.multi_wheel_cutter_open()
+	_bench_panel.show_filling_bar(free and not _extruder_view and _book.ravioli_stamp_open())
 	_dough_button.disabled = not _can_buy_dough()
 	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
 	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
@@ -852,7 +878,9 @@ func _refresh_selection_visual(
 ) -> void:
 	var selected := selected_sheet or selected_bundle
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
-	if free and selected_sheet:
+	if selected_sheet and piece.filled != null:
+		_selection.text = FilledCopy.selected(piece.filled)
+	elif free and selected_sheet:
 		_selection.text = SaleCopy.selected_sheet(piece.sheet, _wheel_button.visible)
 	elif free and selected_bundle:
 		_selection.text = SaleCopy.selected_bundle(_extruder_rig.bundle_data(bundle_node))

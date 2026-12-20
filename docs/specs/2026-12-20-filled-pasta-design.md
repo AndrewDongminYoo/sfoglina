@@ -1,7 +1,7 @@
 # Filled pasta and the third book chapter: design
 
 Status: the decisions under "Confirmed decisions" were confirmed on 2026-12-19, and rule 3 about dry dough on 2026-12-20.
-Nothing is implemented yet.
+Part 1 of the implementation order is implemented.
 Scope: ravioli stamps, one filling, the action that joins two sheets, and book chapter 3 with three forms: round ravioli, square ravioli, and mezzelune.
 Issue: [#50](https://github.com/AndrewDongminYoo/sfoglina/issues/50).
 

@@ -22,6 +22,11 @@ static func candidates(
 	return _unselected(free_sale, cutting, extruder_rig, product_name)
 
 
+## The pieces that a bag can take: not the ones with filling.
+static func _plain_pieces(cutting: CuttingPlace) -> Array[SheetMesh]:
+	return cutting.pieces.filter(func(piece: SheetMesh) -> bool: return piece.filled == null)
+
+
 static func _for_reorder(
 	free_sale: SaleModel.FreeSale,
 	cutting: CuttingPlace,
@@ -29,7 +34,7 @@ static func _for_reorder(
 	product_name: String
 ) -> Array[Node3D]:
 	var result: Array[Node3D] = []
-	for piece in cutting.pieces:
+	for piece in _plain_pieces(cutting):
 		if free_sale.pack_reason(piece.sheet, product_name) == "":
 			result.append(piece)
 	for node in extruder_rig.bundles:
@@ -43,11 +48,11 @@ static func _matching_sheet(
 	free_sale: SaleModel.FreeSale, cutting: CuttingPlace, selected: SheetMesh, product_name: String
 ) -> Array[Node3D]:
 	var result: Array[Node3D] = []
-	if free_sale.pack_reason(selected.sheet, product_name) != "":
+	if selected.filled != null or free_sale.pack_reason(selected.sheet, product_name) != "":
 		return result
 	result.append(selected)
 	var ref := SaleModel.PieceProfile.new(selected.sheet)
-	for piece in cutting.pieces:
+	for piece in _plain_pieces(cutting):
 		if piece != selected and free_sale.pack_reason(piece.sheet, product_name) == "":
 			if SaleModel.FreeSale.matches_profile(piece.sheet, ref):
 				result.append(piece)
@@ -84,7 +89,7 @@ static func _unselected(
 		free_sale.is_first_bag() and not SaleModel.FreeSale.normalized_name(product_name).is_empty()
 	)
 	if not named:
-		for piece in cutting.pieces:
+		for piece in _plain_pieces(cutting):
 			if free_sale.pack_reason(piece.sheet, "") == "":
 				result.append(piece)
 		for node in extruder_rig.bundles:
@@ -93,7 +98,7 @@ static func _unselected(
 				result.append(node)
 		return result
 	var seed_sheet: SaleModel.PieceProfile = null
-	for piece in cutting.pieces:
+	for piece in _plain_pieces(cutting):
 		if free_sale.pack_reason(piece.sheet, product_name) != "":
 			continue
 		if seed_sheet == null:
@@ -129,7 +134,11 @@ static func pack_item(
 ) -> bool:
 	if item is SheetMesh:
 		var piece := item as SheetMesh
-		if free_sale.pack_reason(piece.sheet, product_name) != "" or not cutting.take_piece(piece):
+		if (
+			piece.filled != null
+			or free_sale.pack_reason(piece.sheet, product_name) != ""
+			or not cutting.take_piece(piece)
+		):
 			return false
 		if not free_sale.pack(piece.sheet, product_name):
 			cutting.add_child(piece)
