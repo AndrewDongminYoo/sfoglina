@@ -69,7 +69,7 @@ func motion(point: Vector2) -> void:
 		return
 	var from := _pointer
 	_pointer = point
-	_tools.show_at(_tools.finger, point)
+	_tools.show_at(_tools.finger, point if _place.bench.has_point(point) else Vector2.INF)
 	var dry := false
 	for piece in _place.pieces:
 		var sheet := piece.filled as FilledSheet

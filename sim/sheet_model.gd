@@ -765,6 +765,7 @@ func patch(columns: Vector2i, rows: Vector2i) -> SheetModel:
 	var piece := _rows_piece(rows.x, rows.y - rows.x)._columns_piece(
 		columns.x, columns.y - columns.x
 	)
+	piece.cut_from.y += rows.x * cell_length
 	for side: Border in Border.values():
 		piece._set_cut_side(side, false, WHOLE_SIDE)
 		piece.teeth_room[side] = INF

@@ -373,6 +373,8 @@ func _patch_keeps_the_cells() -> void:
 	expect(patch.thickness[0] == sheet.thickness[sheet.index(2, 1)], "from the first one")
 	expect(patch.thickness[-1] == sheet.thickness[sheet.index(6, 3)], "to the last one")
 	expect(not patch.wavy.has(1) and sheet.wavy.count(1) == 4, "and no wavy side of the sheet")
+	var origin := sheet.cut_from + Vector2(sheet.cell_width, 2 * sheet.cell_length)
+	expect(patch.cut_from.is_equal_approx(origin), "and starts where its first cell was")
 
 
 func _area(arrays: Array, up: bool) -> float:
