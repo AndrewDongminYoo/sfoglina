@@ -3,6 +3,8 @@ extends "res://scenes/workbench.gd"
 const BatchPack := preload("res://presentation/batch_pack.gd")
 const BenchPanel := preload("res://presentation/bench_panel.gd")
 const Counter := preload("res://presentation/sale_counter.gd")
+const FilledCopy := preload("res://presentation/filled_copy.gd")
+const FilledGuide := preload("res://presentation/filled_guide.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
 const OrderPanel := preload("res://presentation/order_panel.gd")
 const PackFlight := preload("res://presentation/pack_flight.gd")
@@ -82,6 +84,8 @@ func _build_world() -> void:
 	add_child(_extruder_rig)
 	add_child(_bench_rulers)
 	_cutting.piece_discarded.connect(_on_discard)
+	_cutting.filling.noticed.connect(_on_filling_noticed)
+	_cutting.filling.bundle_areas = _extruder_rig.bundle_areas
 
 
 func _build_panel() -> void:
@@ -146,6 +150,19 @@ func _on_discard(node: Node3D) -> void:
 	_pack_flights.start_discard(self, node)
 	_audio.play_discard()
 	_refresh_sale()
+
+
+func _on_filling_noticed(event: String) -> void:
+	_result.text = FilledCopy.LINES[event]
+	match event:
+		"covered":
+			_audio.play_fold()
+		"filled", "filling_taken":
+			_audio.play_pack()
+		"stamped", "stamped_cut", "stamped_dry":
+			# The stamped piece is selected, so the bundle is not.
+			_extruder_rig.selected_bundle = null
+			_audio.play_cut()
 
 
 func _reset() -> void:
@@ -548,6 +565,10 @@ func _laid_sheet_to_feed() -> SheetMesh:
 
 
 func _feed_again() -> void:
+	var whole := _laid_sheet_to_feed()
+	if whole != null and whole.filled != null:
+		_on_filling_noticed("no_roll")
+		return
 	var returning := _is_laid_out()
 	super._feed_again()
 	if returning and not _is_laid_out():
@@ -618,6 +639,8 @@ func _pack_selected() -> bool:
 
 
 func _pack_sheet_piece(piece: SheetMesh) -> bool:
+	if piece.filled != null:
+		return _pack_filled_piece(piece)
 	var free := _is_free_sale()
 	var reason: String
 	if free:
@@ -641,6 +664,21 @@ func _pack_sheet_piece(piece: SheetMesh) -> bool:
 	_pack_flights.start(self, piece)
 	_audio.play_pack()
 	_result.text = "면 한 장을 봉투에 담았어요."
+	_refresh_sale()
+	return true
+
+
+func _pack_filled_piece(piece: SheetMesh) -> bool:
+	var reason := _free_sale.pack_filled_reason(piece.filled, _product_name.text)
+	if reason != "":
+		_on_filling_noticed(reason)
+		return false
+	if not BatchPack.pack_item(
+		self, _pack_flights, _free_sale, _cutting, _extruder_rig, piece, _product_name.text, 0
+	):
+		return false
+	_audio.play_pack()
+	_on_filling_noticed("packed")
 	_refresh_sale()
 	return true
 
@@ -736,7 +774,9 @@ func _deliver() -> bool:
 
 
 func _record_form(form: String) -> void:
-	var had := [_book.multi_wheel_cutter_open(), _book.pinking_wheel_open()]
+	var had := [
+		_book.multi_wheel_cutter_open(), _book.pinking_wheel_open(), _book.ravioli_stamp_open()
+	]
 	if _book.record(form):
 		_result.text += SaleCopy.record_lines(form, had, _book)
 
@@ -749,10 +789,10 @@ func _product_name_changed(new_name: String) -> void:
 		not SaleModel.FreeSale.normalized_name(new_name).is_empty()
 		and not _free_sale.can_name_bag()
 	):
-		reason = "mixed_bag"
+		reason = "filled_name" if _free_sale.packed_filled else "mixed_bag"
 	if reason != "":
 		_result.text = SaleCopy.REASONS[reason]
-	elif _result.text in [SaleCopy.REASONS["mixed_bag"], SaleCopy.REASONS["reserved_name"]]:
+	elif _result.text in SaleCopy.name_refusals():
 		_result.text = ""
 	_refresh_sale()
 
@@ -805,6 +845,7 @@ func _refresh_sale() -> void:
 	_book_button.visible = free
 	_wheel_button.visible = free and _book.pinking_wheel_open()
 	_cutter_bar.visible = free and not _extruder_view and _book.multi_wheel_cutter_open()
+	_bench_panel.show_filling_bar(free and not _extruder_view and _book.ravioli_stamp_open())
 	_dough_button.disabled = not _can_buy_dough()
 	_buy_extruder_button.visible = free and not _free_sale.extruder_owned
 	_buy_extruder_button.disabled = not _free_sale.can_buy_extruder()
@@ -852,7 +893,9 @@ func _refresh_selection_visual(
 ) -> void:
 	var selected := selected_sheet or selected_bundle
 	_selection.text = "선택한 면" if selected else "선택한 면 없음"
-	if free and selected_sheet:
+	if selected_sheet and piece.filled != null:
+		_selection.text = FilledCopy.selected(piece.filled)
+	elif free and selected_sheet:
 		_selection.text = SaleCopy.selected_sheet(piece.sheet, _wheel_button.visible)
 	elif free and selected_bundle:
 		_selection.text = SaleCopy.selected_bundle(_extruder_rig.bundle_data(bundle_node))
@@ -868,6 +911,15 @@ func _refresh_selection_visual(
 
 
 func _refresh_guide() -> void:
+	if _is_free_sale():
+		_guide_button.hide()
+		_guide.text = (
+			FilledGuide.line(_cutting, _tool_in_hand(), _free_sale, _product_name.text)
+			if not _extruder_view
+			else ""
+		)
+		_guide.visible = _guide.text != ""
+		return
 	_guide_button.visible = _second_order and _sale.sales == 0
 	_guide_button.text = "동작 안내 접기" if _guide_button.button_pressed else "동작 안내 보기"
 	_guide.visible = not _second_order or (_guide_button.visible and _guide_button.button_pressed)

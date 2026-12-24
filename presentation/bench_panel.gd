@@ -26,6 +26,7 @@ var cutter_bar := MultiWheelBar.new()
 var dough_button := Button.new()
 var extruder_controls := ExtruderPanel.new()
 var extruder_view_button := Button.new()
+var filling_bar := FillingBar.new()
 var fold_button := Button.new()
 var guide := Label.new()
 var guide_button := Button.new()
@@ -49,7 +50,7 @@ func _init() -> void:
 
 
 ## Lay out the column. The label and the buttons in the arguments belong to the workbench, which
-## connects them; `place` and `tools` go to the multi-wheel bar, which registers its tool.
+## connects them; `place` and `tools` go to the bars, which register their tools.
 func build(
 	roller_label: Label,
 	letter_fold_button: Button,
@@ -89,6 +90,8 @@ func build(
 		entry[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tool_row.add_child(entry[0])
 	cutter_bar.attach(self, place, tools)
+	filling_bar.attach(self, tools)
+	filling_bar.hide()
 	roller_controls = [
 		roller_label,
 		fold_button,
@@ -118,6 +121,19 @@ func build(
 	reset.text = "처음부터"
 	reset.pressed.connect(func() -> void: reset_pressed.emit())
 	add_child(reset)
+
+
+## With its row the column is a little too long for the longest delivery result, so the rows
+## move closer together.
+func show_filling_bar(on: bool) -> void:
+	# Each frame refreshes the panel, and a theme override sorts the column again.
+	if filling_bar.visible == on:
+		return
+	filling_bar.visible = on
+	if on:
+		add_theme_constant_override("separation", 3)
+	else:
+		remove_theme_constant_override("separation")
 
 
 func _add_button(button: Button, node_name: String, label: String, action: Signal) -> void:

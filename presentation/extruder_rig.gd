@@ -195,6 +195,24 @@ func find_free_spot(
 
 
 func _spot_clear(cand: Rect2, sheets: Array[SheetMesh]) -> bool:
+	for other in bundle_areas():
+		if cand.intersects(other.grow(0.004)):
+			return false
+	for piece in sheets:
+		if not is_instance_valid(piece) or piece.sheet == null:
+			continue
+		# A cover can reach past the lower sheet.
+		var half := piece.reach()
+		var p := piece.global_position
+		var rect := Rect2(p.x - half.x, p.z - half.y, half.x * 2.0, half.y * 2.0)
+		if cand.intersects(rect.grow(0.008)):
+			return false
+	return true
+
+
+## Where the bundles lie on the bench, as (X, Z) rectangles. A dropping one is where it lands.
+func bundle_areas() -> Array[Rect2]:
+	var areas: Array[Rect2] = []
 	for existing in bundles:
 		if not is_instance_valid(existing):
 			continue
@@ -203,21 +221,10 @@ func _spot_clear(cand: Rect2, sheets: Array[SheetMesh]) -> bool:
 			continue
 		var pos: Vector3 = existing.get_meta("target_pos", existing.position)
 		var half_l := maxf(data.length * 0.5, 0.04)
-		var other := Rect2(
-			pos.x - BUNDLE_HIT_WIDTH * 0.5, pos.z - half_l, BUNDLE_HIT_WIDTH, half_l * 2.0
+		areas.append(
+			Rect2(pos.x - BUNDLE_HIT_WIDTH * 0.5, pos.z - half_l, BUNDLE_HIT_WIDTH, half_l * 2.0)
 		)
-		if cand.intersects(other.grow(0.004)):
-			return false
-	for piece in sheets:
-		if not is_instance_valid(piece) or piece.sheet == null:
-			continue
-		var w := piece.sheet.width()
-		var l := piece.sheet.length()
-		var p := piece.global_position
-		var rect := Rect2(p.x - w * 0.5, p.z - l * 0.5, w, l)
-		if cand.intersects(rect.grow(0.008)):
-			return false
-	return true
+	return areas
 
 
 func add_bench_bundle(

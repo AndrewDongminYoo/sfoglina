@@ -9,6 +9,8 @@ const REASONS := {
 	"different_outline": "먼저 담은 면과 모양이 달라요.",
 	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
 	"empty": "포장할 면을 골라 주세요.",
+	"filled_name": "속을 넣은 면에는 아직 이름을 붙일 수 없어요. 상품 이름을 비워 주세요.",
+	"filled_bag": "속을 넣은 면과 다른 면은 한 봉투에 담을 수 없어요.",
 	"layers": "반죽의 층이 붙지 않았어요.",
 	"mixed_bag": "상품 기준에 맞지 않는 조각이 있어요. 이름을 비워 자유 판매를 계속해 주세요.",
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
@@ -54,6 +56,7 @@ const WAVY_REACTION := "독특하고 예쁜 물결! 소스도 잘 배어 맛있�
 const BOTH_OPEN_LINE := "다중 휠 커터와 핑킹 휠이 열렸어요."
 const CUTTER_OPEN_LINE := "이제 다중 휠 커터를 쓸 수 있어요."
 const WHEEL_OPEN_LINE := "이제 핑킹 휠을 쓸 수 있어요."
+const STAMP_OPEN_LINE := "이제 라비올리 스탬프를 쓸 수 있어요."
 const SHAPE_REACTIONS := {
 	"farfalle": "이건 파르팔레군요? 딱 좋네요!",
 	"lasagna": "이건 라자냐 시트군요? 딱 좋네요!",
@@ -64,6 +67,11 @@ const SHAPE_REACTIONS := {
 	"spaghetti": "이건 스파게티군요? 딱 좋네요!",
 	"tagliatelle": "이건 탈리아텔레군요? 딱 좋네요!",
 }
+
+
+## What a typed product name can be refused with.
+static func name_refusals() -> Array[String]:
+	return [REASONS["filled_name"], REASONS["mixed_bag"], REASONS["reserved_name"]]
 
 
 static func refusal(reason: String, is_reorder: bool) -> String:
@@ -172,7 +180,7 @@ static func discovery_line(form: String) -> String:
 
 ## What a delivery that recorded `form` adds to the result: the discovery, and one line for
 ## what it opened, so that the column below stays on screen. `had` tells if the multi-wheel
-## cutter and the pinking wheel were open before.
+## cutter, the pinking wheel, and the ravioli stamp were open before.
 static func record_lines(form: String, had: Array, book: PastaBook) -> String:
 	var lines := "\n" + discovery_line(form)
 	var cutter: bool = book.multi_wheel_cutter_open() and not had[0]
@@ -181,6 +189,8 @@ static func record_lines(form: String, had: Array, book: PastaBook) -> String:
 		return lines + "\n" + BOTH_OPEN_LINE
 	if cutter:
 		return lines + "\n" + CUTTER_OPEN_LINE
+	if book.ravioli_stamp_open() and not had[2]:
+		return lines + "\n" + STAMP_OPEN_LINE
 	return lines + "\n" + WHEEL_OPEN_LINE if wheel else lines
 
 

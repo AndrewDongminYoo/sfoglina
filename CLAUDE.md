@@ -8,7 +8,7 @@ The extruder and long pasta are described in `docs/specs/2026-12-05-extruder-lon
 The pasta book and the saved shop are described in `docs/specs/2026-12-06-pasta-book-design.md`.
 Returning customers and customer rotation are described in `docs/specs/2026-12-07-returning-customers-design.md`.
 The second book chapter and the tools that the book opens are described in `docs/specs/2026-12-12-cutting-tools-design.md`.
-Filled pasta and the third book chapter are described in `docs/specs/2026-12-20-filled-pasta-design.md`; this design is approved and not implemented yet.
+Filled pasta and the third book chapter are described in `docs/specs/2026-12-20-filled-pasta-design.md`; part 1 of the order in its 2026-12-23 correction, round and square ravioli up to the sale, is implemented.
 
 ## Commands
 
@@ -19,6 +19,9 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh ent
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh experiment
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh extruder
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh farfalle
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh filled
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh filled_bench
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh filled_sale
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh guidance
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh multi_wheel
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/check.sh pinking
@@ -34,6 +37,7 @@ GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh r
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/shaped.png --shape=pass,letter,pass,out --top
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/zigzag.png --thin=8 --lay=0.25,0.25,end --table
 GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/pinking.png --thin=6 --shape=out --lay-out --pinked-cuts=along:0.02,along:0.03 --cut-closeup
+GODOT_BIN=/Applications/Godot.app/Contents/MacOS/Godot bash scripts/capture.sh res://scenes/sheet_preview.tscn build/capture/filled_open.png --filled=open
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh workshop_props
 BLENDER_BIN=/Applications/Blender.app/Contents/MacOS/Blender bash scripts/build_assets.sh pasta_extruder
@@ -97,6 +101,25 @@ A lasagna-size sheet with both long sides wavy is 라자녜 리체, and a taglia
 A wavy edge changes no weight or price; a customer who gets a piece with one adds a line about it.
 A named product keeps how many of its long sides and of its short sides are wavy: the counter shows them, and a piece that differs is refused with the sides named.
 When the pinking wheel opens, 다음 on the last chapter 1 form turns to the chapter 2 spread (파르팔레, 라자녜 리체, 레지네테); before that, the book shows no sign of chapter 2.
+When the three chapter 2 forms are recorded, free sale shows a row for filled pasta under 다중 휠 커터: 속 올리기, 누르기, and 둥근 스탬프; the delivery that records the last form says so.
+They are tools as the cutters are: one is in hand at a time, and the next customer, a view change, or a reset puts it down.
+Filled pasta takes sheets thinner than 1 mm and at least 0.5 mm thick; outside that range a sheet takes no filling and covers nothing, with a reason.
+With 속 올리기, a click on a flat piece puts a 2 cm dollop of ricotta and spinach on it, and a click on a dollop takes it away until the sheet is covered.
+With empty hands, drag another piece and let go of it over a sheet with filling to cover it.
+A cover that is too small, or more than 20% thinner or thicker, goes back with a reason; the two halves of a sheet cut in the middle fit, because the cover is turned end for end when it only fits that way.
+An edge that any tool cuts through both layers is joined, so a piece needs no press; air left inside only makes it puffy.
+With 누르기, drag around a dollop to push the air out: the pressed part of the ring goes flat and darker, and the edge there is joined too.
+Dough below `SheetModel.BOND_MOISTURE` does not join by a press or a cut, and the game says so; a sealed place stays sealed.
+With 둥근 스탬프, each click cuts a 6 cm piece with a toothed edge out of the two layers and leaves a hole.
+파스타 커터, 핑킹 휠, and 다중 휠 커터 cut a covered sheet through both layers, and each part stays where it was cut.
+A piece can also be made from two cut pieces of the same size: put filling on one, cover it with the other, and press around the filling, because no tool cuts that edge.
+The seam opens only where a tool cut the filling or the dough was too dry, and the game says which.
+Select a piece to see its form, its dough weight, about 4.5 g for a round one at 0.8 mm, and its seam; a rectangular piece with sides of 3 to 6 cm is 네모난 라비올리.
+A finished piece is packed and sold by its dough weight in a bag without a name; filled pasta and other pasta do not share a bag, a reorder takes none, and a delivery does not record it in the book yet.
+`pack_reason()` of `FilledSheet` and `StampedPiece` owns what is finished.
+While a filling tool is in hand or filled work is on the bench, the left column shows the next step (`presentation/filled_guide.gd`).
+A piece with filling cannot be pinched or rolled, and a stamped piece cannot be cut; drag one off the bench to throw it away.
+The work stays on the bench when the customer changes, and it is not saved.
 The book art, illustrations, and silhouettes are in `assets/recipe_book/`, and the Nanum Myeongjo fonts (OFL) are in `assets/fonts/`.
 A form is recorded when a customer recognizes it at delivery, and the first lasagna order records lasagna.
 See the [named product design](docs/specs/2026-12-03-named-product-reorder-design.md) for the bag rules and exact order sequence.
@@ -152,6 +175,7 @@ Moisture grip and load values are experimental tuning, not measurements.
 - The result of `scripts/check.sh` is the test result. Godot prints the `PASS:` line and exits 0 even after a runtime `SCRIPT ERROR:`, and `check.sh` fails the run by reading the log.
 - `check.sh` runs headless and does not compile shaders. A shader change is verified only by `capture.sh`, which fails on `SHADER ERROR:` in its log while Godot exits 0.
 - `sim/SheetModel` is the only owner of dough state (thickness, moisture, laminated, wavy sides). Rendering, sag, and fold animation read it and keep no copy.
+- `FilledSheet` and `StampedPiece` in `sim/` hold the two layers of filled pasta as `SheetModel`s, with the dollops, their sealed rings, the holes, and the seam. `SheetMesh.filled` points to them, and `presentation/filled_visual.gd` derives the bulges, the holes, and the open seam.
 - `SheetModel.wavy` records which sides the pinking wheel cut. `presentation/wavy_edge.gd` derives the zigzag from it; a wavy edge takes no dough, so nothing in `sim/` reads the zigzag.
 - Code in `sim/` extends `RefCounted` and does not use the scene tree, so that `check.sh` can test it headless. `presentation/sheet_visual.gd` and `presentation/sag_grid.gd` follow the same rule.
 - A lifted sheet is a strip: `SagGrid` holds one whole edge, solves one chain across it, and copies that profile to every parallel line. A 2D cloth crumpled, stretched, and folded over itself without self-collision. Lifting a corner or part of an edge waits for a later experiment.

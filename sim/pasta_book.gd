@@ -72,6 +72,10 @@ func pinking_wheel_open() -> bool:
 	return _recorded.has_all(CHAPTER_ONE)
 
 
+func ravioli_stamp_open() -> bool:
+	return _recorded.has_all(CHAPTER_TWO)
+
+
 ## The forms the book shows: chapter 2 stays hidden until the pinking wheel opens.
 func shown_forms() -> Array[String]:
 	return FORMS if pinking_wheel_open() else CHAPTER_ONE

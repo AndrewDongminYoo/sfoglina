@@ -759,6 +759,19 @@ func _columns_piece(first_column: int, columns: int) -> SheetModel:
 	return piece
 
 
+## A new sheet of the cells in `columns` and `rows`, each from the first to past the last.
+## Its border is not a side of this sheet, so no side is wavy.
+func patch(columns: Vector2i, rows: Vector2i) -> SheetModel:
+	var piece := _rows_piece(rows.x, rows.y - rows.x)._columns_piece(
+		columns.x, columns.y - columns.x
+	)
+	piece.cut_from.y += rows.x * cell_length
+	for side: Border in Border.values():
+		piece._set_cut_side(side, false, WHOLE_SIDE)
+		piece.teeth_room[side] = INF
+	return piece
+
+
 func _empty_like(columns: int, rows: int) -> SheetModel:
 	var piece := SheetModel.new()
 	piece.width_cells = columns

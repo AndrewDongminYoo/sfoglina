@@ -5,7 +5,7 @@ signal piece_cut
 signal piece_discarded(piece: Node3D)
 
 ## What the hand holds over the bench.
-enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL }
+enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL, FILLING, PRESSING, ROUND_STAMP }
 
 ## The free place on the bench beside the machine where a finished sheet is laid
 ## out straight and cut with a knife or a pinking wheel against a ruler, or with a
@@ -29,6 +29,8 @@ enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL }
 ##   gone, and released on the bench it goes back where it lay.
 ## - In free sale, a stationary press pleats one piece. Moving the hand or releasing
 ##   early flattens it again and a completed pinch stays in the dough.
+## - FillingBench does the work with the filling, the pressing hand, and the round stamp, and
+##   cuts a piece with filling. Such a piece is dragged as any other, but not pinched.
 
 const LAY_OUT_FRAMES := 45
 ## How high the hands carry the sheet on the way.
@@ -58,6 +60,7 @@ var center := Vector2.ZERO
 var bench := Rect2()
 var pieces: Array[SheetMesh] = []
 var selected: SheetMesh = null
+var filling := FillingBench.new(self)
 var wheel_spacing := DEFAULT_SPACING:
 	set = set_wheel_spacing
 var _ruler := MeasuringRuler.new()
@@ -94,10 +97,11 @@ func _init() -> void:
 	add_child(_wheel)
 	_multi_wheel.hide()
 	add_child(_multi_wheel)
+	add_child(filling)
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and _pinch_elapsed >= 0.0:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and (_pinch_elapsed >= 0.0 or filling.busy()):
 		release()
 
 
@@ -110,6 +114,9 @@ func hover(point: Vector2, taken: Tool) -> void:
 	for other: Tool in [Tool.KNIFE, Tool.PINKING_WHEEL, Tool.MULTI_WHEEL]:
 		if other != taken:
 			_tool_model(other).hide()
+	filling.hover(point, taken)
+	if taken in FillingBench.TOOLS:
+		return
 	if taken != Tool.NONE and point.is_finite():
 		if bench.has_point(point):
 			_place_tool(taken, point, 0.0)
@@ -154,7 +161,7 @@ func moving() -> bool:
 
 ## True while a tool or the hand holds something here.
 func busy() -> bool:
-	return _cutting or _dragged != null
+	return _cutting or _dragged != null or filling.busy()
 
 
 ## Transfer a resting piece to its new owner, which must eventually free the mesh.
@@ -179,6 +186,7 @@ func clear() -> void:
 	_knife.hide()
 	_wheel.hide()
 	_multi_wheel.hide()
+	filling.clear()
 	for piece in pieces:
 		remove_child(piece)
 		piece.queue_free()
@@ -196,7 +204,7 @@ func lay_out(source: SheetMesh) -> bool:
 	var sheet := source.sheet
 	var x := center.x
 	for other in pieces:
-		var other_low := other.global_position.x - other.sheet.width() * 0.5
+		var other_low := other.global_position.x - other.reach().x
 		x = minf(x, other_low - LAY_OUT_GAP - sheet.width() * 0.5)
 	if x - sheet.width() * 0.5 < bench.position.x:
 		return false
@@ -245,10 +253,14 @@ func frame(delta := 0.0) -> void:
 	if _pinch_elapsed >= 0.0 and _pinch_elapsed < PINCH_SECONDS:
 		_pinch_elapsed = minf(_pinch_elapsed + delta, PINCH_SECONDS)
 		if _pinch_elapsed == PINCH_SECONDS:
-			_dragged.sheet.pinched = true
+			if _dragged.filled != null:
+				filling.noticed.emit("no_pinch")
+			else:
+				_dragged.sheet.pinched = true
 			if not _dragged.sheet.pinched:
 				_pinch_elapsed = -1.0
-		_dragged.show_pinch(maxf(0.0, _pinch_elapsed) / PINCH_SECONDS)
+		if _dragged.filled == null:
+			_dragged.show_pinch(maxf(0.0, _pinch_elapsed) / PINCH_SECONDS)
 	if _move_frames_left <= 0:
 		return
 	_move_frames_left -= 1
@@ -270,6 +282,10 @@ func frame(delta := 0.0) -> void:
 func press(point: Vector2, taken: Tool, allow_pinch := false) -> bool:
 	if busy() or not point.is_finite() or pieces.is_empty():
 		return false
+	if taken in FillingBench.TOOLS:
+		if not moving():
+			filling.press(point, taken)
+		return true
 	if taken != Tool.NONE:
 		_cutting = true
 		_tool = taken
@@ -311,6 +327,8 @@ func motion(point: Vector2) -> void:
 	if _cutting and point.is_finite():
 		_pointer = point
 		_show_cut()
+	elif filling.busy():
+		filling.motion(point)
 	elif _dragged != null and _pinch_elapsed < PINCH_SECONDS:
 		cancel_pinch_after_motion(point)
 		if _pinch_elapsed >= 0.0:
@@ -321,9 +339,12 @@ func motion(point: Vector2) -> void:
 			_dragged.position = _drag_start + Vector3(moved.x, 0.0, moved.y)
 
 
-## Let go: the tool cuts along the ruler, or the hand puts the piece down.
+## Let go: the tool cuts along the ruler, or the hand puts the piece down. A piece put down
+## over a sheet with filling covers it.
 func release() -> void:
-	if _cutting:
+	if filling.busy():
+		filling.release()
+	elif _cutting:
 		_cutting = false
 		_ruler.hide()
 		_multi_wheel.set_track(0.0)
@@ -339,7 +360,9 @@ func release() -> void:
 		_cancel_pinch()
 		_dragged = null
 		if _drag_pointer.is_finite() and bench.has_point(_drag_pointer):
+			var middle := Vector2(piece.position.x, piece.position.z)
 			piece.position = _drag_start
+			filling.cover_with(piece, _drag_pointer, middle)
 		else:
 			if selected == piece:
 				selected = null
@@ -357,6 +380,9 @@ func release() -> void:
 func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 	var any_cut := false
 	for target in _pieces_under(a, b):
+		if target.filled != null:
+			any_cut = filling.cut(target, [PackedVector2Array([a, b])], pinked) or any_cut
+			continue
 		var la := _local(target, a)
 		var lb := _local(target, b)
 		var cut_pieces := CutLine.cut(target.sheet, la, lb, pinked)
@@ -379,6 +405,9 @@ func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 func cut_wheels(a: Vector2, b: Vector2) -> bool:
 	var any_cut := false
 	for target: SheetMesh in pieces.duplicate():
+		if target.filled != null:
+			any_cut = filling.cut(target, _wheel_lines(target, a, b)) or any_cut
+			continue
 		# The parts of the piece and the X of their middles in its frame. Only the last ones
 		# are drawn: a mesh for each step would stop the game for a moment on a long sheet.
 		var parts: Array[SheetModel] = [target.sheet]
@@ -442,10 +471,26 @@ func _replace(target: SheetMesh, parts: Array[SheetModel], places: Array[Vector3
 		_add_piece(parts[i], frame_of * places[i])
 
 
+## Put the parts of a cut sheet with filling in its place.
+func _replace_filled(target: SheetMesh, parts: Array[FilledSheet.Part]) -> void:
+	var sheets: Array[SheetModel] = []
+	var places: Array[Vector3] = []
+	for part in parts:
+		sheets.append(part.sheet)
+		places.append(Vector3(part.middle.x, 0.0, part.middle.y))
+	_replace(target, sheets, places)
+	for i in parts.size():
+		if parts[i].filled != null:
+			pieces[pieces.size() - parts.size() + i].set_filled(parts[i].filled)
+
+
 ## Dry every piece on the open bench.
 func dry(seconds: float) -> void:
 	for piece in pieces:
-		piece.sheet.dry(seconds, false)
+		if piece.filled != null:
+			piece.filled.dry(seconds)
+		else:
+			piece.sheet.dry(seconds, false)
 		piece.refresh_state()
 
 
@@ -454,6 +499,20 @@ func set_moisture(value: float) -> void:
 	for piece in pieces:
 		piece.sheet.moisture.fill(value)
 		piece.refresh_state()
+
+
+## Free a piece whose sheet went to another one.
+func drop_piece(piece: SheetMesh) -> void:
+	pieces.erase(piece)
+	remove_child(piece)
+	piece.queue_free()
+
+
+## Put a stamped piece on the bench with the middle of the stamp at `at`.
+func add_stamped(stamped: StampedPiece, at: Vector3) -> SheetMesh:
+	var piece := _add_piece(stamped.lower, at)
+	piece.set_filled(stamped)
+	return piece
 
 
 func _add_piece(sheet: SheetModel, at: Vector3) -> SheetMesh:
@@ -501,9 +560,15 @@ func _pieces_under(a: Vector2, b: Vector2) -> Array[SheetMesh]:
 
 
 func _piece_at(point: Vector2) -> SheetMesh:
+	# The dough of a piece with filling is not its grid: it has holes or a round outline.
+	for piece in pieces:
+		if piece.filled != null and piece.filled.has_point(_local(piece, point)):
+			return piece
 	# What is drawn under the pointer comes first; a press in the gap between two pieces
 	# (SEAM) still takes one.
 	for piece in pieces:
+		if piece.filled != null:
+			continue
 		var drawn := piece.to_local(Vector3(point.x, 0.0, point.y))
 		var outline_point := Vector2(drawn.x, drawn.z)
 		if piece.sheet.pinched:
@@ -512,7 +577,11 @@ func _piece_at(point: Vector2) -> SheetMesh:
 		if WavyEdge.has_point(piece.sheet, outline_point):
 			return piece
 	for piece in pieces:
-		if not piece.sheet.pinched and WavyEdge.has_point(piece.sheet, _local(piece, point)):
+		if (
+			piece.filled == null
+			and not piece.sheet.pinched
+			and WavyEdge.has_point(piece.sheet, _local(piece, point))
+		):
 			return piece
 	return null
 

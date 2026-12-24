@@ -11,15 +11,18 @@ words:
   - absf
   - autowrap
   - bsearch
+  - ceili
   - clampf
   - clampi
   - dissapore
   - elif
   - farfalle
   - floorf
+  - floori
   - fposmod
   - gdlint
   - giallo
+  - lerp
   - lerpf
   - maxf
   - mezzaluna
@@ -27,13 +30,16 @@ words:
   - minf
   - orthonormalized
   - pappardelle
+  - posmod
   - printerr
   - quadrati
+  - randf
   - reginette
   - ricce
   - roundi
   - schlutzkrapfen
   - smoothstep
+  - srgb
   - tondi
   - tscn
   - tyrol

@@ -130,12 +130,15 @@ static func place_on_piece(
 	outline.transform = frame
 	outline.scale = Vector3(size.x + 0.004, 1.0, size.y + 0.004)
 	outline.position = frame * Vector3(center.x, piece.sheet.thickest() + 0.001, center.y)
+	if piece.filled is StampedPiece:
+		outline.scale = Vector3(1.0, 1.0, 1.0) * (DoughLayers.STAMP_RADIUS * 2.0 + 0.004)
+		outline.position = frame * Vector3(0.0, 0.0035, 0.0)
 	var start := -piece.sheet.length() * 0.5 + bounds.position.y * piece.sheet.cell_length
 	measure.transform = frame
 	measure.position = frame * Vector3(0.0, 0.003, start + 0.15)
 	var left := INF
 	for other in pieces:
-		left = minf(left, other.global_position.x - other.sheet.width() * 0.5)
+		left = minf(left, other.global_position.x - other.reach().x)
 	measure.position.x = left - 0.02
 
 
