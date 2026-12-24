@@ -2,6 +2,7 @@
 
 Status: the decisions under "Confirmed decisions" were confirmed on 2026-12-19, and rule 3 about dry dough on 2026-12-20.
 Part 1 of the implementation order is implemented.
+The first play changed some of them; see the [2026-12-23 correction](#2026-12-23-correction-three-ways-to-make-a-piece-and-no-required-pressing).
 Scope: ravioli stamps, one filling, the action that joins two sheets, and book chapter 3 with three forms: round ravioli, square ravioli, and mezzelune.
 Issue: [#50](https://github.com/AndrewDongminYoo/sfoglina/issues/50).
 
@@ -206,3 +207,55 @@ A part that changes what a save can hold raises `schema_version`.
 - Kneading scraps again.
 - A change to free-sale drying.
 - The look of the workshop ([#51](https://github.com/AndrewDongminYoo/sfoglina/issues/51)).
+
+## 2026-12-23 correction: three ways to make a piece, and no required pressing
+
+The first play of part 1 (2026-12-22) showed three problems:
+
+- The game made the round stamp the only right way, although cutting a grid is also a real way.
+- A piece could not be finished without pressing before the stamp. The game did not make that clear, and it is not true of real dough.
+- The work was hard to discover, and a finished piece could not be put in a bag.
+
+This section replaces confirmed decisions 1 and 3, confirmed rules 5 to 7, the acceptance example "Air left inside", and the implementation order.
+Everything else above still holds.
+
+### Changed rules
+
+1. **An edge that a tool cuts through both layers is joined.**
+   This is true of the stamp, the knife, the pinking wheel, and the multi-wheel cutter.
+   A finger press is not needed.
+2. **Pressing pushes the air out.**
+   Air left inside does not spoil a piece; the piece is only a little puffy.
+3. **Two things open a seam:** a cut through the filling, and dough too dry to join.
+   The game says which.
+4. **Cover, then cut.** Put filling on a sheet, cover it, and cut between the dollops with any cutter.
+5. **Cut, then cover.** Cut a sheet into a grid first, put filling on one piece, and cover it with a piece of the same size.
+   No tool cuts this edge, so the player presses around the filling to join it.
+6. **Stamp.** Stamp round pieces out of a covered sheet, as before.
+7. **The book goes by the finished shape and not by the tool.**
+   A round piece is 둥근 라비올리.
+   A rectangular piece with sides of 3 to 6 cm is 네모난 라비올리.
+   There is no square stamp.
+
+### Builder's calls for the changed rules
+
+These are not confirmed.
+
+- **Outer edges:** the original edge of a covered sheet was not cut through both layers.
+  It is open until the player presses around the filling or trims it.
+- **Dry dough:** a cut joins an edge where both layers have at least `BOND_MOISTURE` along it.
+  A place that a finger sealed stays sealed.
+- **Overhang:** a cover may reach up to one cell (5 mm) over a neighboring piece, because pieces of a cut grid lie edge to edge.
+- **A finished piece** has two layers, filling, a seam that is joined all around, no stamp hole, and no side longer than 10 cm.
+- **Bag:** filled pasta and other pasta do not share a bag.
+  A bag of filled pasta cannot take a name, and a reorder does not take filled pasta, until part 4 below.
+- **Guidance:** while a filling tool is in hand or filled work is on the bench, the left column shows the next step for the current state.
+  It names the choices and does not require one of them.
+
+### Implementation order after the correction
+
+1. **Round and square ravioli, from the filling to the sale.** The three ways above, the guidance, and an unnamed bag sold by dough weight.
+   Selecting a piece shows its form, but a delivery does not record it yet.
+2. **Mezzelune.** As in the original part 4.
+3. **Chapter 3.** As in the original part 5, with the forms of rule 7.
+4. **Named filled products.** As in the original part 6.
