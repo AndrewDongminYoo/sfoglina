@@ -62,8 +62,10 @@ extends "res://scenes/workbench.gd"
 ##   --filled=<stage>    put two sheets of 8 × 16 cm for ravioli at the cutting place and look
 ##                       at them from near: dollops (filling on the lower sheet), pressed
 ##                       (covered, with one ring sealed and one half sealed), sound (one
-##                       piece stamped out and moved beside the sheet), or open (one piece
-##                       with air left inside and one whose filling the stamp cut)
+##                       piece stamped out and moved beside the sheet), open (one piece
+##                       whose edge was partly dry and one whose filling the stamp
+##                       cut), or cut (the covered sheet cut into squares, the far one
+##                       pressed and the near one with its air, and a wavy long side)
 ##   --ruler=<line>      hold the knife on one more line, as --cuts, without
 ##                       letting go
 
@@ -215,7 +217,7 @@ func _capture_cuts(lines: String, pinked: bool) -> void:
 
 ## The --filled capture option. It works through FillingBench, as the hand does.
 func _capture_filled(stage: String) -> void:
-	if not stage in ["dollops", "pressed", "sound", "open"]:
+	if not stage in ["dollops", "pressed", "sound", "open", "cut"]:
 		printerr("FAIL: unknown stage %s for --filled" % stage)
 		return
 	var at := _cutting.center
@@ -231,13 +233,25 @@ func _capture_filled(stage: String) -> void:
 		bench.press(dollop, CuttingPlace.Tool.FILLING)
 	if stage != "dollops":
 		bench.cover_with(sheets[1], at, at)
-		_capture_press(dollops[0], 1.0 if stage != "open" else 0.7)
-		_capture_press(dollops[1], 0.5 if stage != "open" else 1.0)
+		if stage == "open":
+			var cover: SheetModel = sheets[0].filled.cover
+			for i in cover.moisture.size():
+				if i % 16 >= 11:
+					cover.moisture[i] = SheetModel.BOND_MOISTURE - 0.05
+		else:
+			_capture_press(dollops[0], 1.0)
+		if stage in ["pressed", "sound"]:
+			_capture_press(dollops[1], 0.5)
 	if stage == "sound":
 		_capture_stamp(dollops[0])
 	elif stage == "open":
 		_capture_stamp(dollops[0])
 		_capture_stamp(dollops[1] - Vector2(0.0, 0.025))
+	elif stage == "cut":
+		for z: float in [-0.068, -0.012, 0.012, 0.068]:
+			_cutting.cut(at + Vector2(-0.06, z), at + Vector2(0.06, z))
+		for x: float in [-0.028, 0.028]:
+			_cutting.cut(at + Vector2(x, -0.1), at + Vector2(x, 0.1), x > 0.0)
 	_camera.near = 0.001
 	_camera.position = Vector3(at.x - 0.04, 0.2, at.y + 0.17)
 	_camera.look_at(Vector3(at.x - 0.04, 0.0, at.y + 0.01))

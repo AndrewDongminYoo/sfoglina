@@ -4,6 +4,7 @@ const BatchPack := preload("res://presentation/batch_pack.gd")
 const BenchPanel := preload("res://presentation/bench_panel.gd")
 const Counter := preload("res://presentation/sale_counter.gd")
 const FilledCopy := preload("res://presentation/filled_copy.gd")
+const FilledGuide := preload("res://presentation/filled_guide.gd")
 const Guide := preload("res://presentation/first_sale_guide.gd")
 const OrderPanel := preload("res://presentation/order_panel.gd")
 const PackFlight := preload("res://presentation/pack_flight.gd")
@@ -158,7 +159,7 @@ func _on_filling_noticed(event: String) -> void:
 			_audio.play_fold()
 		"filled", "filling_taken":
 			_audio.play_pack()
-		"stamped", "stamped_air", "stamped_cut":
+		"stamped", "stamped_cut", "stamped_dry":
 			# The stamped piece is selected, so the bundle is not.
 			_extruder_rig.selected_bundle = null
 			_audio.play_cut()
@@ -639,8 +640,7 @@ func _pack_selected() -> bool:
 
 func _pack_sheet_piece(piece: SheetMesh) -> bool:
 	if piece.filled != null:
-		_on_filling_noticed("no_pack")
-		return false
+		return _pack_filled_piece(piece)
 	var free := _is_free_sale()
 	var reason: String
 	if free:
@@ -664,6 +664,21 @@ func _pack_sheet_piece(piece: SheetMesh) -> bool:
 	_pack_flights.start(self, piece)
 	_audio.play_pack()
 	_result.text = "면 한 장을 봉투에 담았어요."
+	_refresh_sale()
+	return true
+
+
+func _pack_filled_piece(piece: SheetMesh) -> bool:
+	var reason := _free_sale.pack_filled_reason(piece.filled, _product_name.text)
+	if reason != "":
+		_on_filling_noticed(reason)
+		return false
+	if not BatchPack.pack_item(
+		self, _pack_flights, _free_sale, _cutting, _extruder_rig, piece, _product_name.text, 0
+	):
+		return false
+	_audio.play_pack()
+	_on_filling_noticed("packed")
 	_refresh_sale()
 	return true
 
@@ -774,10 +789,10 @@ func _product_name_changed(new_name: String) -> void:
 		not SaleModel.FreeSale.normalized_name(new_name).is_empty()
 		and not _free_sale.can_name_bag()
 	):
-		reason = "mixed_bag"
+		reason = "filled_name" if _free_sale.packed_filled else "mixed_bag"
 	if reason != "":
 		_result.text = SaleCopy.REASONS[reason]
-	elif _result.text in [SaleCopy.REASONS["mixed_bag"], SaleCopy.REASONS["reserved_name"]]:
+	elif _result.text in SaleCopy.name_refusals():
 		_result.text = ""
 	_refresh_sale()
 
@@ -896,6 +911,13 @@ func _refresh_selection_visual(
 
 
 func _refresh_guide() -> void:
+	if _is_free_sale():
+		_guide_button.hide()
+		_guide.text = (
+			FilledGuide.line(_cutting, _tool_in_hand(), _free_sale) if not _extruder_view else ""
+		)
+		_guide.visible = _guide.text != ""
+		return
 	_guide_button.visible = _second_order and _sale.sales == 0
 	_guide_button.text = "동작 안내 접기" if _guide_button.button_pressed else "동작 안내 보기"
 	_guide.visible = not _second_order or (_guide_button.visible and _guide_button.button_pressed)

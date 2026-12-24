@@ -157,6 +157,9 @@ func _column_fits(tree: SceneTree) -> void:
 		var lowest := 0.0
 		for line: String in lines:
 			scene._result.text = line
+			# The last line comes with a sale, after which there is no guidance.
+			scene._free_sale.delivered = line == lines[-1]
+			scene._refresh_sale()
 			await tree.process_frame
 			await tree.process_frame
 			lowest = maxf(lowest, last.get_global_rect().end.y)
@@ -234,8 +237,8 @@ func _cover_over_a_neighbor(tree: SceneTree) -> void:
 	await _cover_just_over_a_neighbor(tree)
 
 
-## A neighbor that meets the lower sheet: a cover 2 mm longer at each end lies over it by
-## less than half a cell, and is refused; a cover of the same size only meets it.
+## A neighbor that meets the lower sheet: a cover may lie over it by one cell, as the pieces of
+## a cut grid are not all of one size, but not by two.
 func _cover_just_over_a_neighbor(tree: SceneTree) -> void:
 	var scene := _scene(tree, "meets")
 	var place: CuttingPlace = scene._cutting
@@ -245,14 +248,14 @@ func _cover_just_over_a_neighbor(tree: SceneTree) -> void:
 	_take(scene, FILLING)
 	_click(scene, LOWER_AT)
 	_take(scene, NO_TOOL)
-	var longer := _lay(scene, SheetModel.create(16, 20, 0.0052, 0.0008, 1.0, 1.0), COVER_AT)
+	var longer := _lay(scene, _sheet(16, 24), COVER_AT)
 	_drag(scene, COVER_AT, LOWER_AT)
-	expect(_says(scene, "cover_over"), "a cover 2 mm over a neighbor says why")
+	expect(_says(scene, "cover_over"), "a cover 1 cm over a neighbor says why")
 	expect(lower.filled.cover == null and place.pieces.has(longer), "and is not laid")
 	_drag(scene, COVER_AT, Vector2(-0.6, 0.3))
-	_lay(scene, _sheet(16, 20), COVER_AT)
+	_lay(scene, _sheet(16, 22), COVER_AT)
 	_drag(scene, COVER_AT, LOWER_AT)
-	expect(_says(scene, "covered"), "a cover that only meets it is laid: %s" % scene._result.text)
+	expect(_says(scene, "covered"), "a cover 5 mm over it is laid: %s" % scene._result.text)
 	_click(scene, beside)
 	expect(place.selected == neighbor, "and leaves the neighbor free")
 	await _close(scene, tree)

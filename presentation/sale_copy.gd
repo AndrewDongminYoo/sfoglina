@@ -9,6 +9,8 @@ const REASONS := {
 	"different_outline": "먼저 담은 면과 모양이 달라요.",
 	"different_shape": "먼저 담은 면과 크기, 두께, 모양이 비슷한 조각을 골라 주세요.",
 	"empty": "포장할 면을 골라 주세요.",
+	"filled_name": "속을 넣은 면에는 아직 이름을 붙일 수 없어요. 상품 이름을 비워 주세요.",
+	"filled_bag": "속을 넣은 면과 다른 면은 한 봉투에 담을 수 없어요.",
 	"layers": "반죽의 층이 붙지 않았어요.",
 	"mixed_bag": "상품 기준에 맞지 않는 조각이 있어요. 이름을 비워 자유 판매를 계속해 주세요.",
 	"mixing": "반죽이 아직 고르게 섞이지 않았어요.",
@@ -65,6 +67,11 @@ const SHAPE_REACTIONS := {
 	"spaghetti": "이건 스파게티군요? 딱 좋네요!",
 	"tagliatelle": "이건 탈리아텔레군요? 딱 좋네요!",
 }
+
+
+## What a typed product name can be refused with.
+static func name_refusals() -> Array[String]:
+	return [REASONS["filled_name"], REASONS["mixed_bag"], REASONS["reserved_name"]]
 
 
 static func refusal(reason: String, is_reorder: bool) -> String:

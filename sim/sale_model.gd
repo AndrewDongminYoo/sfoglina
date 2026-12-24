@@ -338,6 +338,8 @@ class FreeSale:
 	var last_delivered_named := false
 	var last_sale_price := 0
 	var packed_grams := 0.0
+	## True when the bag holds filled pasta, which shares no bag with other pasta.
+	var packed_filled := false
 	## True when the bag holds a piece with a wavy side.
 	var packed_wavy := false
 	var product: NamedProduct
@@ -489,6 +491,25 @@ class FreeSale:
 		packed_grams += bundle.grams
 		return true
 
+	## Why the bag does not take `layers`, as a key of LINES in filled_copy.gd.
+	func pack_filled_reason(layers: DoughLayers, product_name: String = "") -> String:
+		if is_reorder():
+			return "pack_reorder"
+		if _requires_named_piece(product_name):
+			return "pack_named"
+		if _packed_count > 0 and not packed_filled:
+			return "pack_mixed"
+		return layers.pack_reason()
+
+	func pack_filled(layers: DoughLayers, product_name: String = "") -> bool:
+		if delivered or pack_filled_reason(layers, product_name) != "":
+			return false
+		packed_filled = true
+		_bag_can_be_named = false
+		_packed_count += 1
+		packed_grams += layers.grams()
+		return true
+
 	func can_name_bag() -> bool:
 		return _bag_can_be_named
 
@@ -576,6 +597,7 @@ class FreeSale:
 		delivered = false
 		last_delivered_named = false
 		last_sale_price = 0
+		packed_filled = false
 		packed_grams = 0.0
 		packed_wavy = false
 		recognized_shape = ""
@@ -847,6 +869,8 @@ class FreeSale:
 	func _sale_piece_reason(sheet: SheetModel) -> String:
 		if delivered:
 			return "closed"
+		if packed_filled:
+			return "filled_bag"
 		var reason := SaleModel._quality_reason(sheet)
 		if reason != "":
 			return reason
@@ -856,6 +880,8 @@ class FreeSale:
 	func _sale_bundle_reason(bundle: ExtruderModel.ExtrudedBundle) -> String:
 		if delivered:
 			return "closed"
+		if packed_filled:
+			return "filled_bag"
 		if bundle == null or not is_finite(bundle.grams) or bundle.grams <= 0.0:
 			return "empty"
 		if bundle.tangled:

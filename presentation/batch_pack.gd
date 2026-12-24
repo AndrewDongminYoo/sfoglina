@@ -15,14 +15,42 @@ static func candidates(
 		return _for_reorder(free_sale, cutting, extruder_rig, product_name)
 	var selected_sheet := cutting.selected
 	if is_instance_valid(selected_sheet) and cutting.pieces.has(selected_sheet):
+		if selected_sheet.filled != null:
+			return _filled(free_sale, cutting, product_name, selected_sheet.filled)
 		return _matching_sheet(free_sale, cutting, selected_sheet, product_name)
 	var selected_bundle := extruder_rig.selected_bundle
 	if is_instance_valid(selected_bundle) and extruder_rig.bundles.has(selected_bundle):
 		return _matching_bundle(free_sale, extruder_rig, selected_bundle, product_name)
-	return _unselected(free_sale, cutting, extruder_rig, product_name)
+	var plain := _unselected(free_sale, cutting, extruder_rig, product_name)
+	return plain if not plain.is_empty() else _filled(free_sale, cutting, product_name)
 
 
-## The pieces that a bag can take: not the ones with filling.
+## The finished pieces with filling, or only those like `reference`: of its form, and as heavy
+## within the size tolerance.
+static func _filled(
+	free_sale: SaleModel.FreeSale,
+	cutting: CuttingPlace,
+	product_name: String,
+	reference: DoughLayers = null
+) -> Array[Node3D]:
+	var result: Array[Node3D] = []
+	if reference != null and free_sale.pack_filled_reason(reference, product_name) != "":
+		return result
+	for piece in cutting.pieces:
+		var layers := piece.filled
+		if layers == null or free_sale.pack_filled_reason(layers, product_name) != "":
+			continue
+		if reference != null:
+			var margin := reference.grams() * SaleModel.FreeSale.DIMENSION_TOLERANCE + 1e-6
+			if layers.form() != reference.form():
+				continue
+			if absf(layers.grams() - reference.grams()) > margin:
+				continue
+		result.append(piece)
+	return result
+
+
+## The pieces without filling.
 static func _plain_pieces(cutting: CuttingPlace) -> Array[SheetMesh]:
 	return cutting.pieces.filter(func(piece: SheetMesh) -> bool: return piece.filled == null)
 
@@ -48,7 +76,7 @@ static func _matching_sheet(
 	free_sale: SaleModel.FreeSale, cutting: CuttingPlace, selected: SheetMesh, product_name: String
 ) -> Array[Node3D]:
 	var result: Array[Node3D] = []
-	if selected.filled != null or free_sale.pack_reason(selected.sheet, product_name) != "":
+	if free_sale.pack_reason(selected.sheet, product_name) != "":
 		return result
 	result.append(selected)
 	var ref := SaleModel.PieceProfile.new(selected.sheet)
@@ -134,13 +162,19 @@ static func pack_item(
 ) -> bool:
 	if item is SheetMesh:
 		var piece := item as SheetMesh
-		if (
-			piece.filled != null
-			or free_sale.pack_reason(piece.sheet, product_name) != ""
-			or not cutting.take_piece(piece)
-		):
+		var reason := (
+			free_sale.pack_filled_reason(piece.filled, product_name)
+			if piece.filled != null
+			else free_sale.pack_reason(piece.sheet, product_name)
+		)
+		if reason != "" or not cutting.take_piece(piece):
 			return false
-		if not free_sale.pack(piece.sheet, product_name):
+		var packed := (
+			free_sale.pack_filled(piece.filled, product_name)
+			if piece.filled != null
+			else free_sale.pack(piece.sheet, product_name)
+		)
+		if not packed:
 			cutting.add_child(piece)
 			cutting.pieces.append(piece)
 			return false

@@ -2,11 +2,16 @@ class_name DoughLayers
 extends RefCounted
 
 ## Dough on the bench with filling on it: a lower sheet, dollops, and a cover over them.
-## FilledSheet is the sheet that is worked on and StampedPiece is a piece stamped out of it.
+## FilledSheet is a sheet that is worked on, or a piece cut from one with straight sides, and
+## StampedPiece is a round piece stamped out of it.
 ##
 ## The layers are SheetModels, which own thickness and moisture. Points are (X, Z) in meters
 ## in one frame for both layers, turned as the sheets are: columns run along X and rows
 ## along Z.
+
+## How the edge of the dough is joined in the direction of a place of the ring: not at all,
+## by the tool that cut through both layers there, or not because the dough was too dry.
+enum Edge { OPEN, JOINED, DRY }
 
 ## Size of one dollop, and of the round stamp, from the middle to the edge.
 const DOLLOP_RADIUS := 0.01
@@ -16,16 +21,22 @@ const RING_RADIUS := 0.013
 const RING_PLACES := 48
 
 
-## One portion of filling, and which places of the ring around it are sealed.
+## One portion of filling. The finger seals places of the ring around it, which pushes the air
+## out there. A tool joins the edge that it cuts. A place holds when either was done.
 class Dollop:
 	extends RefCounted
 
 	var at := Vector2.ZERO
 	var sealed := PackedByteArray()
+	## Edge for each place.
+	var edges := PackedByteArray()
+	## A tool cut through it.
+	var cut := false
 
 	func _init(point: Vector2) -> void:
 		at = point
 		sealed.resize(RING_PLACES)
+		edges.resize(RING_PLACES)
 
 	## The place of the ring in the direction `way` from the middle.
 	static func place_toward(way: Vector2) -> int:
@@ -41,7 +52,15 @@ class Dollop:
 	func moved(origin: Vector2) -> Dollop:
 		var copy := Dollop.new(at - origin)
 		copy.sealed = sealed.duplicate()
+		copy.edges = edges.duplicate()
+		copy.cut = cut
 		return copy
+
+	func holds(place: int) -> bool:
+		return sealed[place] == 1 or edges[place] == Edge.JOINED
+
+	func has_air() -> bool:
+		return sealed.has(0)
 
 
 var lower: SheetModel
@@ -110,6 +129,63 @@ func has_point(point: Vector2) -> bool:
 		cell_at(lower, lower_at, point) >= 0
 		or (cover != null and cell_at(cover, cover_at, point) >= 0)
 	)
+
+
+## True where the ring around `dollop` runs through another dollop. The two share one pocket,
+## and the ring around the pocket does not pass there.
+func _in_other(dollop: Dollop, place: int) -> bool:
+	for other in dollops:
+		if other != dollop and other.at.distance_to(dollop.ring_point(place)) <= DOLLOP_RADIUS:
+			return true
+	return false
+
+
+## Why the seam is not whole: "cut" when a tool cut the filling, "dry" when an edge was too
+## dry to join, "open" when an edge is not joined yet. Empty when it is whole.
+func open_seam() -> String:
+	var reason := ""
+	for dollop in dollops:
+		if dollop.cut:
+			return "cut"
+		for place in RING_PLACES:
+			if dollop.holds(place) or _in_other(dollop, place):
+				continue
+			if dollop.edges[place] == Edge.DRY:
+				reason = "dry"
+			elif reason == "":
+				reason = "open"
+	return reason
+
+
+## True when a dollop still has air around it, so that the piece is puffy.
+func has_air() -> bool:
+	return dollops.any(func(dollop: Dollop) -> bool: return dollop.has_air())
+
+
+## What a tool that cuts both layers at `point` does to the edge there.
+func _joined_at(point: Vector2) -> Edge:
+	var below := cell_at(lower, lower_at, point)
+	var above := cell_at(cover, cover_at, point)
+	if below < 0 or above < 0:
+		return Edge.OPEN
+	var driest := minf(lower.moisture[below], cover.moisture[above])
+	return Edge.JOINED if driest >= SheetModel.BOND_MOISTURE else Edge.DRY
+
+
+## Why this cannot go into a bag, as a key of LINES in filled_copy.gd; empty when it can.
+func pack_reason() -> String:
+	return "pack_uncovered"
+
+
+## Weight of the dough of both layers. Filling does not count.
+func grams() -> float:
+	var volume := lower.volume() + (cover.volume() if cover != null else 0.0)
+	return volume * SaleModel.FreeSale.GRAMS_PER_CUBIC_METER
+
+
+## The form that the finished shape gives, or "".
+func form() -> String:
+	return ""
 
 
 ## Both layers lie open on the bench and dry at the rate of a single sheet.

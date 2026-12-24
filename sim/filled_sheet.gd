@@ -2,7 +2,9 @@ class_name FilledSheet
 extends DoughLayers
 
 ## A sheet with filling on it. The player puts dollops on it, lays a second sheet over
-## them, presses the air out around each dollop, and stamps the pieces out.
+## them, and stamps or cuts the pieces out. Pressing around a dollop pushes the air out and
+## joins the layers where no tool cuts them. A piece cut out with straight sides is a
+## FilledSheet too.
 ##
 ## A refused action returns the id of its reason and changes nothing.
 
@@ -17,7 +19,7 @@ const THICKEST := 0.001
 const THINNEST := 0.0005
 ## The finger seals the places of the ring that it passes, when it is outside the filling
 ## and no farther than this from the middle of the dollop.
-const PRESS_REACH := 0.024
+const PRESS_REACH := 0.028
 const FINGER_RADIUS := 0.006
 ## A drag is followed in steps of this length, so a fast one skips nothing.
 const PRESS_STEP := 0.002
@@ -26,6 +28,33 @@ const EDGE_POINTS := 120
 const STAMP_CHECKS := 12
 ## Rings that the dough under the stamp is measured on.
 const STAMP_RINGS := 30
+## A piece with a longer side is a sheet that still has to be cut.
+const LONGEST_PIECE := 0.1
+## Shortest and longest side of a rectangular piece that is recognized as square ravioli.
+const SQUARE_SIDES := Vector2(0.03, 0.06)
+
+
+## One layer after a cut: its sheet, and the middle of its grid in the frame before the cut.
+class Layer:
+	extends RefCounted
+
+	var sheet: SheetModel
+	var middle: Vector2
+
+	func _init(cells: SheetModel, at: Vector2) -> void:
+		sheet = cells
+		middle = at
+
+
+## One side of a cut. `filled` is null when only one layer without filling is left there.
+class Part:
+	extends RefCounted
+
+	var filled: FilledSheet = null
+	## The middle of `sheet` in the frame before the cut.
+	var middle: Vector2
+	var sheet: SheetModel
+
 
 ## Middles of the stamped holes.
 var holes := PackedVector2Array()
@@ -128,6 +157,11 @@ func lay_cover(sheet: SheetModel) -> bool:
 		sheet.reverse_rows()
 	cover = sheet
 	cover_at = middle
+	if not cover.wavy.has(1):
+		# One wheel cuts both layers, so its teeth start at the same place on both.
+		var corner := cover_at - Vector2(cover.width(), cover.length()) * 0.5
+		var lower_corner := lower_at - Vector2(lower.width(), lower.length()) * 0.5
+		cover.cut_from = lower.cut_from + corner - lower_corner
 	return true
 
 
@@ -332,10 +366,13 @@ func stamp(point: Vector2) -> StampedPiece:
 	var piece := StampedPiece.new()
 	piece.dough_volume = _dough_under(point)
 	for dollop in _dollops_under(point):
-		piece.dollops.append(dollop.moved(point))
-		if dollop.at.distance_to(point) + DOLLOP_RADIUS <= STAMP_RADIUS:
+		if dollop.at.distance_to(point) + DOLLOP_RADIUS > STAMP_RADIUS - 1e-6:
+			dollop.cut = true
+		else:
 			dollops.erase(dollop)
-	piece.seam_reason = piece.find_open_seam()
+			_join_round(dollop, point)
+		piece.dollops.append(dollop.moved(point))
+	piece.seam_reason = piece.open_seam()
 	piece.lower = _take_patch(lower, lower_at - point)
 	piece.lower_at = _patch_middle(lower, lower_at - point)
 	piece.cover = _take_patch(cover, cover_at - point)
@@ -344,6 +381,16 @@ func stamp(point: Vector2) -> StampedPiece:
 	_clear_under(cover, cover_at - point)
 	holes.append(point)
 	return piece
+
+
+## Join the edge of a stamp at `middle` around `dollop`, which lies whole inside it.
+func _join_round(dollop: Dollop, middle: Vector2) -> void:
+	var from := dollop.at - middle
+	for place in RING_PLACES:
+		var way := Dollop.direction(place)
+		var along := from.dot(way)
+		var reach := sqrt(along * along + STAMP_RADIUS ** 2 - from.length_squared()) - along
+		dollop.edges[place] = _joined_at(dollop.at + way * reach)
 
 
 ## Volume of both layers under the stamp. Whole cells are too coarse for a round piece, so
@@ -409,3 +456,142 @@ static func _clear_under(sheet: SheetModel, middle: Vector2) -> void:
 			var center := corner + Vector2(column + 0.5, row + 0.5) * size
 			if (center.abs() + size * 0.5).length() <= STAMP_RADIUS:
 				sheet.clear_cell(sheet.index(row, column))
+
+
+## The two parts that a straight tool leaves when it cuts both layers from edge to edge, or
+## none when the line misses the lower layer. `line` is on Z for a cut across the sheet, and on
+## X for one along it. This sheet does not change, so the caller can still give up the cut.
+func cut(across: bool, line: float, pinked := false) -> Array[Part]:
+	var parts: Array[Part] = []
+	var below := _split(lower, lower_at, across, line, pinked)
+	if below[0] == null or below[1] == null:
+		return parts
+	var above: Array[Layer] = [null, null]
+	if cover != null:
+		above = _split(cover, cover_at, across, line, pinked)
+	var held_by: Array[Array] = [[], []]
+	for dollop in dollops:
+		var held := dollop.moved(Vector2.ZERO)
+		var distance := (held.at.y if across else held.at.x) - line
+		if absf(distance) < DOLLOP_RADIUS - 1e-6:
+			held.cut = true
+			held_by[0].append(held)
+			held_by[1].append(held)
+			continue
+		if cover != null:
+			_join_straight(held, across, distance)
+		held_by[int(distance > 0.0)].append(held)
+	for side in 2:
+		parts.append(_part(below[side], above[side], held_by[side]))
+	return parts
+
+
+func _part(below: Layer, above: Layer, held: Array) -> Part:
+	var part := Part.new()
+	part.sheet = below.sheet
+	part.middle = below.middle
+	if above == null and held.is_empty():
+		return part
+	part.filled = FilledSheet.new(below.sheet)
+	if above != null:
+		part.filled.cover = above.sheet
+		part.filled.cover_at = above.middle - below.middle
+	for dollop: Dollop in held:
+		part.filled.dollops.append(dollop.moved(below.middle))
+	var reach := Vector2(below.sheet.width(), below.sheet.length()) * 0.5
+	for hole in holes:
+		var at := hole - below.middle
+		if at.clamp(-reach, reach).distance_to(at) < STAMP_RADIUS - 1e-6:
+			part.filled.holes.append(at)
+	return part
+
+
+## Split one layer at `line`. A side with no dough of this layer is null. A cut along goes
+## between two columns. The columns of the cover need not lie over those below, so the two
+## parts take the width up to the line.
+static func _split(
+	sheet: SheetModel, middle: Vector2, across: bool, line: float, pinked: bool
+) -> Array[Layer]:
+	var from := line - (middle.y if across else middle.x)
+	var half := (sheet.length() if across else sheet.width()) * 0.5
+	var pieces: Array[SheetModel]
+	if across:
+		pieces = sheet.cut_across(from + half, pinked)
+	else:
+		pieces = sheet.cut_along(roundi((from + half) / sheet.cell_width), pinked)
+	if pieces.is_empty():
+		var kept: Array[Layer] = [null, Layer.new(sheet, middle)]
+		if from > 0.0:
+			kept.reverse()
+		return kept
+	if not across:
+		pieces[0].cell_width = (half + from) / pieces[0].width_cells
+		pieces[1].cell_width = (half - from) / pieces[1].width_cells
+	var axis := Vector2(0.0, 1.0) if across else Vector2(1.0, 0.0)
+	var on_line := middle * (Vector2.ONE - axis) + axis * line
+	var sizes := [
+		pieces[0].length() if across else pieces[0].width(),
+		pieces[1].length() if across else pieces[1].width(),
+	]
+	return [
+		Layer.new(pieces[0], on_line - axis * sizes[0] * 0.5),
+		Layer.new(pieces[1], on_line + axis * sizes[1] * 0.5),
+	]
+
+
+## Join the straight edge that lies `distance` before `dollop`, where the dollop meets it
+## first. Past an earlier edge there are no two layers.
+func _join_straight(dollop: Dollop, across: bool, distance: float) -> void:
+	for place in RING_PLACES:
+		var way := Dollop.direction(place)
+		var toward := way.y if across else way.x
+		if distance > 0.0:
+			toward = -toward
+		if toward < 1e-6:
+			continue
+		var point := dollop.at + way * (absf(distance) / toward)
+		if two_layers_at(point):
+			dollop.edges[place] = _joined_at(point)
+
+
+## The two sides of the dough, across and along. A cover can be larger than the lower layer.
+func _sides() -> Vector2:
+	var size := Vector2.ZERO
+	for layer: SheetModel in [lower, cover]:
+		if layer != null:
+			var cells := Vector2(SaleModel.footprint(layer).size)
+			size = size.max(cells * Vector2(layer.cell_width, layer.cell_length))
+	return size
+
+
+func form() -> String:
+	var size := _sides()
+	if (
+		cover == null
+		or dollops.is_empty()
+		or lower.present.has(0)
+		or minf(size.x, size.y) < SQUARE_SIDES.x - 1e-6
+		or maxf(size.x, size.y) > SQUARE_SIDES.y + 1e-6
+	):
+		return ""
+	return "ravioli_quadrati"
+
+
+## True when this is a sheet that still has to be cut into pieces.
+func is_uncut() -> bool:
+	return maxf(_sides().x, _sides().y) > LONGEST_PIECE + 1e-6
+
+
+func pack_reason() -> String:
+	var seam := open_seam()
+	if cover == null:
+		return "pack_uncovered"
+	if dollops.is_empty():
+		return "pack_empty"
+	if seam == "cut":
+		return "pack_cut"
+	if is_uncut():
+		return "pack_uncut"
+	if not holes.is_empty():
+		return "pack_hole"
+	return "pack_" + seam if seam != "" else ""

@@ -12,7 +12,7 @@ func _init() -> void:
 	name = "FillingBar"
 	for entry: Array in [
 		[filling_button, "Filling", "속 올리기", "펼친 면을 눌러 리코타와 시금치 속을 올려요."],
-		[press_button, "Pressing", "누르기", "덮은 면에서 속 둘레를 따라 끌어 공기를 빼고 붙여요."],
+		[press_button, "Pressing", "누르기", "속 둘레를 따라 끌어 공기를 빼요. 자르지 않은 가장자리도 붙어요."],
 		[stamp_button, "RoundStamp", "둥근 스탬프", "덮은 면을 눌러 라비올리를 한 개씩 찍어요."],
 	]:
 		var button: Button = entry[0]

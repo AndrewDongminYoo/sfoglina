@@ -36,7 +36,6 @@ func run(tree: SceneTree) -> void:
 	_refused_stamps()
 	_two_pieces_from_one_sheet()
 	_two_dollops_in_one_piece()
-	_patch_keeps_the_cells()
 	_cutout_geometry()
 	_bulge_shows_the_ring()
 	_open_seam_shows()
@@ -217,14 +216,15 @@ func _halves_of_a_rolled_sheet_fit() -> void:
 
 func _air_left_inside() -> void:
 	var filled := _covered(16, 16, [Vector2.ZERO])
-	_press_around(filled, Vector2.ZERO, 0.0, 0.8)
-	var open := filled.stamp(Vector2.ZERO)
-	expect(open.seam_reason == "air", "a part that is not pressed opens the seam")
-	expect(absf(open.grams() - 4.52) < 0.03, "its dough weighs the same")
-	var again := _covered(16, 16, [Vector2.ZERO])
-	_press_around(again, Vector2.ZERO, 0.0, 0.8)
-	_press_around(again, Vector2.ZERO, 0.75, 1.05)
-	expect(again.stamp(Vector2.ZERO).is_sound(), "pressing the missed place seals it")
+	expect(filled.open_seam() == "open", "a cover alone does not join the edge")
+	var puffy := filled.stamp(Vector2.ZERO)
+	expect(puffy.is_sound(), "the stamp joins its edge without a press")
+	expect(puffy.has_air(), "and the air stays in")
+	expect(absf(puffy.grams() - 4.52) < 0.03, "its dough weighs the same")
+	var pressed := _covered(16, 16, [Vector2.ZERO])
+	_press_around(pressed, Vector2.ZERO)
+	expect(pressed.open_seam() == "", "a finger joins an edge that no tool cut")
+	expect(not pressed.stamp(Vector2.ZERO).has_air(), "and pushes the air out")
 
 
 func _pressing_places() -> void:
@@ -260,7 +260,7 @@ func _dry_dough_does_not_seal() -> void:
 		dry.moisture.fill(SheetModel.BOND_MOISTURE - 0.01)
 		expect(_press_around(filled, Vector2.ZERO) == TOO_DRY, "one dry layer does not seal")
 		expect(filled.dollops[0].sealed.count(1) == 0, "nothing sealed")
-		expect(filled.stamp(Vector2.ZERO).seam_reason == "air", "so the seam opens")
+		expect(filled.stamp(Vector2.ZERO).seam_reason == "dry", "nor does the stamp join it")
 	var limit := _covered(16, 16, [Vector2.ZERO], 0.0008, SheetModel.BOND_MOISTURE + 0.001)
 	expect(_press_around(limit, Vector2.ZERO) == SEALED, "just above the limit still seals")
 	for layer: SheetModel in [limit.lower, limit.cover]:
@@ -348,8 +348,8 @@ func _two_pieces_from_one_sheet() -> void:
 	expect(touching.stamp_reason(Vector2(0.06, 0.0)) == "", "a stamp may touch the hole beside it")
 	var mixed := _covered(16, 30, [a, b])
 	_press_around(mixed, b)
-	expect(mixed.stamp(a).seam_reason == "air", "the ring of one dollop")
-	expect(mixed.stamp(b).is_sound(), "says nothing about the other")
+	expect(mixed.stamp(a).has_air(), "the ring of one dollop")
+	expect(not mixed.stamp(b).has_air(), "says nothing about the other")
 
 
 func _two_dollops_in_one_piece() -> void:
@@ -360,21 +360,7 @@ func _two_dollops_in_one_piece() -> void:
 	expect(filled.stamp(Vector2.ZERO).is_sound(), "two dollops side by side share one pocket")
 	var half := _covered(20, 20, points)
 	_press_around(half, points[0])
-	expect(half.stamp(Vector2.ZERO).seam_reason == "air", "both need their ring")
-
-
-func _patch_keeps_the_cells() -> void:
-	var sheet := _sheet(6, 8)
-	sheet.wavy = PackedByteArray([1, 1, 1, 1])
-	for i in sheet.thickness.size():
-		sheet.thickness[i] = 0.001 + i * 1e-6
-	var patch := sheet.patch(Vector2i(1, 4), Vector2i(2, 7))
-	expect(patch.width_cells == 3 and patch.length_cells == 5, "a patch has the asked cells")
-	expect(patch.thickness[0] == sheet.thickness[sheet.index(2, 1)], "from the first one")
-	expect(patch.thickness[-1] == sheet.thickness[sheet.index(6, 3)], "to the last one")
-	expect(not patch.wavy.has(1) and sheet.wavy.count(1) == 4, "and no wavy side of the sheet")
-	var origin := sheet.cut_from + Vector2(sheet.cell_width, 2 * sheet.cell_length)
-	expect(patch.cut_from.is_equal_approx(origin), "and starts where its first cell was")
+	expect(half.stamp(Vector2.ZERO).has_air(), "each has its own air")
 
 
 func _area(arrays: Array, up: bool) -> float:
@@ -467,12 +453,14 @@ func _bulge_shows_the_ring() -> void:
 func _open_seam_shows() -> void:
 	var filled := _covered(30, 16, [Vector2(-0.035, 0.0), Vector2(0.035, 0.0)])
 	_press_around(filled, Vector2(-0.035, 0.0))
-	_press_around(filled, Vector2(0.035, 0.0), 0.1, 0.9)
+	for i in filled.cover.moisture.size():
+		if i % 30 >= 25:
+			filled.cover.moisture[i] = 0.5
 	var sound := filled.stamp(Vector2(-0.035, 0.0))
 	var open := filled.stamp(Vector2(0.035, 0.0))
 	var rim := Vector2.RIGHT * DoughLayers.STAMP_RADIUS
 	expect(FilledVisual.seam_open(sound, rim) == 0.0, "a sound edge lies flat")
-	expect(FilledVisual.seam_open(open, rim) > 0.8, "the edge stands open where air is")
+	expect(FilledVisual.seam_open(open, rim) > 0.8, "the edge stands open where it is dry")
 	expect(FilledVisual.seam_open(open, -rim) == 0.0, "and only there")
 	var farthest := {}
 	for piece_arrays: Array in [[sound, "sound"], [open, "open"]]:
@@ -729,15 +717,16 @@ func _work_by_input(tree: SceneTree) -> void:
 	expect(lies.distance_to(first) < 2e-4, "where it was stamped")
 	expect(scene._selection.text.contains("4.5 g"), "its weight is shown")
 	expect(scene._selection.text.contains(FilledCopy.SEAMS[""]), "and that it is sound")
+	lower.filled.cover.moisture.fill(0.5)
 	_click(scene, second)
-	expect(_says(scene, "stamped_air"), "an unpressed one names the air")
-	expect(not ravioli.filled.seam_reason == "air", "the first one stays sound")
+	expect(_says(scene, "stamped_dry"), "a dry one names the dry dough")
+	expect(ravioli.filled.is_sound(), "the first one stays sound")
 	var open := place.selected
-	expect(scene._selection.text.contains(FilledCopy.SEAMS["air"]), "the panel does too")
+	expect(scene._selection.text.contains(FilledCopy.SEAMS["dry"]), "the panel does too")
 	expect(open.find_child("OpenSeam", true, false) != null, "and the seam is drawn open")
 	expect(ravioli.find_child("OpenSeam", true, false) == null, "not on the sound one")
 	_ring(scene, second)
-	expect(open.filled.seam_reason == "air", "pressing it afterwards repairs nothing")
+	expect(open.filled.seam_reason == "dry", "pressing it afterwards repairs nothing")
 	_take(scene, STAMP)
 	_click(scene, first + Vector2(0.0, 0.01))
 	expect(_says(scene, "stamp_hole") and place.pieces.size() == 3, "no stamp over a hole")
@@ -841,7 +830,7 @@ func _filled_things_are_refused(tree: SceneTree) -> void:
 		var tools: Array[Button] = [
 			scene._knife_button, scene._wheel_button, scene._cutter_bar.tool_button
 		]
-		for button in tools:
+		for button in tools if stage == "a stamped piece" else []:
 			for line: Array in [[sides, -sides], [Vector2(0.0, 0.07), Vector2(0.0, -0.07)]]:
 				if button == tools[2] and line[0] == sides:
 					continue
@@ -859,7 +848,10 @@ func _filled_things_are_refused(tree: SceneTree) -> void:
 		place.selected = target
 		scene._refresh_sale()
 		expect(not scene._pack_button.disabled, "the pack button answers")
-		expect(not scene._pack_selected() and _says(scene, "no_pack"), "%s: no packing" % stage)
+		if stage == "a stamped piece":
+			target.filled.seam_reason = "cut"
+		var why: String = target.filled.pack_reason()
+		expect(not scene._pack_selected() and _says(scene, why), "%s: no packing" % stage)
 		expect(scene._pack_matching() == 0, "nor in a batch")
 		place.selected = null
 		expect(scene._batch_pack_candidates().is_empty(), "also with nothing selected")
@@ -988,7 +980,7 @@ func _thrown_away(tree: SceneTree) -> void:
 	_take(scene, NO_TOOL)
 	_drag(scene, LOWER_AT, LOWER_AT + Vector2(0.03, 0.03))
 	expect(place.pieces.has(ravioli), "let go of on the bench, the piece goes back")
-	expect(_says(scene, "stamped_air"), "without a word about covering")
+	expect(_says(scene, "stamped"), "without a word about covering")
 	_drag(scene, LOWER_AT + Vector2(0.036, 0.036), Vector2(0.6, 0.3))
 	expect(not place.pieces.has(lower) and place.pieces.has(ravioli), "the leftover goes")
 	_drag(scene, LOWER_AT, Vector2(0.6, 0.3))

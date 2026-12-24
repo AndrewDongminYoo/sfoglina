@@ -29,8 +29,8 @@ enum Tool { NONE, KNIFE, PINKING_WHEEL, MULTI_WHEEL, FILLING, PRESSING, ROUND_ST
 ##   gone, and released on the bench it goes back where it lay.
 ## - In free sale, a stationary press pleats one piece. Moving the hand or releasing
 ##   early flattens it again and a completed pinch stays in the dough.
-## - FillingBench does the work with the filling, the pressing hand, and the round stamp. A
-##   piece with filling is dragged as any other, but nothing here cuts or pinches it.
+## - FillingBench does the work with the filling, the pressing hand, and the round stamp, and
+##   cuts a piece with filling. Such a piece is dragged as any other, but not pinched.
 
 const LAY_OUT_FRAMES := 45
 ## How high the hands carry the sheet on the way.
@@ -380,13 +380,12 @@ func release() -> void:
 func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 	var any_cut := false
 	for target in _pieces_under(a, b):
+		if target.filled != null:
+			any_cut = filling.cut(target, [PackedVector2Array([a, b])], pinked) or any_cut
+			continue
 		var la := _local(target, a)
 		var lb := _local(target, b)
 		var cut_pieces := CutLine.cut(target.sheet, la, lb, pinked)
-		if target.filled != null:
-			if not cut_pieces.is_empty():
-				filling.noticed.emit("no_cut")
-			continue
 		if not cut_pieces.is_empty():
 			_split(
 				target,
@@ -406,6 +405,9 @@ func cut(a: Vector2, b: Vector2, pinked: bool = false) -> bool:
 func cut_wheels(a: Vector2, b: Vector2) -> bool:
 	var any_cut := false
 	for target: SheetMesh in pieces.duplicate():
+		if target.filled != null:
+			any_cut = filling.cut(target, _wheel_lines(target, a, b)) or any_cut
+			continue
 		# The parts of the piece and the X of their middles in its frame. Only the last ones
 		# are drawn: a mesh for each step would stop the game for a moment on a long sheet.
 		var parts: Array[SheetModel] = [target.sheet]
@@ -423,9 +425,7 @@ func cut_wheels(a: Vector2, b: Vector2) -> bool:
 				parts.append(halves[1])
 				middles.append(x + halves[1].width() * 0.5)
 				break
-		if parts.size() > 1 and target.filled != null:
-			filling.noticed.emit("no_cut")
-		elif parts.size() > 1:
+		if parts.size() > 1:
 			var places: Array[Vector3] = []
 			for middle in middles:
 				places.append(Vector3(middle, 0.0, 0.0))
@@ -469,6 +469,19 @@ func _replace(target: SheetMesh, parts: Array[SheetModel], places: Array[Vector3
 	target.queue_free()
 	for i in parts.size():
 		_add_piece(parts[i], frame_of * places[i])
+
+
+## Put the parts of a cut sheet with filling in its place.
+func _replace_filled(target: SheetMesh, parts: Array[FilledSheet.Part]) -> void:
+	var sheets: Array[SheetModel] = []
+	var places: Array[Vector3] = []
+	for part in parts:
+		sheets.append(part.sheet)
+		places.append(Vector3(part.middle.x, 0.0, part.middle.y))
+	_replace(target, sheets, places)
+	for i in parts.size():
+		if parts[i].filled != null:
+			pieces[pieces.size() - parts.size() + i].set_filled(parts[i].filled)
 
 
 ## Dry every piece on the open bench.

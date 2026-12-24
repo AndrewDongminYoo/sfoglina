@@ -6,7 +6,8 @@ extends Node3D
 ##
 ## Over each dollop lies a bulge, a round part of the cover that is drawn on top of the flat
 ## one. Where the ring is open, air holds the cover up to BULGE_RADIUS; where it is sealed,
-## the cover goes down to the lower sheet right beside the filling.
+## the cover goes down to the lower sheet right beside the filling. A cut edge is joined but
+## keeps its air, so the piece is only puffy.
 
 const BULGE_HEIGHT := 0.0065
 const BULGE_RADIUS := 0.024
@@ -46,7 +47,7 @@ func build(piece: SheetMesh) -> void:
 	var sheet := _layers as FilledSheet
 	piece.holes = sheet.holes.duplicate()
 	for dollop in sheet.dollops:
-		_add_filling(dollop, _outside_holes.bind(sheet, dollop.at))
+		_add_filling(dollop, _on_sheet.bind(sheet, dollop.at))
 	if sheet.cover == null:
 		return
 	_cover_mesh = SheetMesh.new()
@@ -96,8 +97,10 @@ func _add_filling(dollop: DoughLayers.Dollop, bounds: Callable) -> void:
 	filling.position = Vector3(dollop.at.x, height, dollop.at.y)
 
 
-## A stamp that cut a dollop leaves the rest of it beside the hole.
-static func _outside_holes(point: Vector2, sheet: FilledSheet, middle: Vector2) -> Vector2:
+## A tool that cut a dollop leaves the rest of it beside the hole or the straight edge.
+static func _on_sheet(point: Vector2, sheet: FilledSheet, middle: Vector2) -> Vector2:
+	var half := Vector2(sheet.lower.width(), sheet.lower.length()) * 0.5
+	point = (point + middle).clamp(-half, half) - middle
 	for hole in sheet.holes:
 		var from_hole := point + middle - hole
 		if from_hole.length() < DoughCutout.RADIUS + DoughCutout.DEPTH:
@@ -177,9 +180,11 @@ static func _dough_span(layers: DoughLayers, from: Vector2, way: Vector2) -> Vec
 	if start >= BULGE_RADIUS:
 		return Vector2(BULGE_RADIUS, BULGE_RADIUS)
 	var reach := start
+	# The teeth of a wavy side reach inside the cut line.
+	var teeth := WavyEdge.DEPTH if layers.lower.wavy.has(1) else 0.0
 	while reach < BULGE_RADIUS:
 		if not layers.two_layers_at(from + way * (reach + 0.001)):
-			return Vector2(start, reach)
+			return Vector2(start, maxf(start, reach - teeth))
 		reach += 0.001
 	return Vector2(start, BULGE_RADIUS)
 
@@ -269,6 +274,16 @@ static func _piece_lower(stamped: StampedPiece) -> Array:
 	return out
 
 
+## 1 where the edge of the dough does not hold in the direction `way` from `dollop`, 0 where it
+## does, and between the two beside the end of an open part.
+static func _looseness(dollop: DoughLayers.Dollop, way: Vector2) -> float:
+	var at := fposmod(way.angle() / TAU * DoughLayers.RING_PLACES, DoughLayers.RING_PLACES)
+	var place := floori(at)
+	var a := float(not dollop.holds(place % DoughLayers.RING_PLACES))
+	var b := float(not dollop.holds((place + 1) % DoughLayers.RING_PLACES))
+	return lerpf(a, b, at - place)
+
+
 ## How far the seam is open at `point` of a stamped piece, from 0 to 1.
 static func seam_open(stamped: StampedPiece, point: Vector2) -> float:
 	if stamped.is_sound():
@@ -280,7 +295,7 @@ static func seam_open(stamped: StampedPiece, point: Vector2) -> float:
 		if dollop.at.length() + DoughLayers.DOLLOP_RADIUS > DoughLayers.STAMP_RADIUS - 1e-6:
 			open = maxf(open, 1.0 - smoothstep(DoughLayers.DOLLOP_RADIUS, 0.022, distance))
 		elif distance > 0.0:
-			open = maxf(open, openness(dollop, way) * smoothstep(0.012, 0.028, distance))
+			open = maxf(open, _looseness(dollop, way) * smoothstep(0.012, 0.028, distance))
 	return open
 
 

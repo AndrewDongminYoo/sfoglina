@@ -11,6 +11,7 @@ extends Node3D
 ## - A piece that is let go of over a sheet with filling covers it.
 ## - The pressing hand seals the dough that it is drawn over, from the press to the release.
 ## - The round stamp cuts one piece out at each press. The piece lies in its hole.
+## - The straight cutters cut through both layers, and each part stays where it lay.
 
 ## Something happened or was refused. `event` is a key of LINES in filled_copy.gd.
 signal noticed(event: String)
@@ -172,6 +173,76 @@ func _cover_cells(target: SheetMesh, cover: SheetMesh) -> Array[Rect2]:
 	return cells
 
 
+## Cut the layers of `piece` along each of `lines`, which run on the bench plane, as a straight
+## tool does. Returns true when any line cut.
+func cut(piece: SheetMesh, lines: Array[PackedVector2Array], pinked := false) -> bool:
+	if piece.filled is StampedPiece:
+		for line in lines:
+			if CutLine.covers(piece.sheet, _local(piece, line[0]), _local(piece, line[1])):
+				noticed.emit("no_cut")
+				break
+		return false
+	var covered := piece.filled.cover != null
+	var whole := FilledSheet.Part.new()
+	whole.sheet = piece.sheet
+	whole.filled = piece.filled
+	var parts: Array[FilledSheet.Part] = [whole]
+	for line in lines:
+		for i in parts.size():
+			var a := _local(piece, line[0]) - parts[i].middle
+			var b := _local(piece, line[1]) - parts[i].middle
+			var halves := _halves(parts[i], a, b, pinked)
+			if halves.is_empty():
+				continue
+			for half in halves:
+				half.middle += parts[i].middle
+			parts[i] = halves[0]
+			parts.append(halves[1])
+			break
+	if parts.size() == 1:
+		return false
+	_place._replace_filled(piece, parts)
+	if parts.any(_has_cut_filling):
+		noticed.emit("cut_filling")
+	elif covered:
+		noticed.emit("cut")
+	return true
+
+
+func _halves(
+	part: FilledSheet.Part, a: Vector2, b: Vector2, pinked: bool
+) -> Array[FilledSheet.Part]:
+	var parts: Array[FilledSheet.Part] = []
+	if not CutLine.covers(part.sheet, a, b):
+		return parts
+	if part.filled == null:
+		# The side of an earlier cut with no filling is a plain sheet.
+		var line_at := CutLine.line_at(part.sheet, a, b)
+		var across := CutLine.runs_across(a, b)
+		var axis := Vector2(0.0, 1.0) if across else Vector2(1.0, 0.0)
+		var sheets := CutLine.cut(part.sheet, a, b, pinked)
+		for i in sheets.size():
+			var plain := FilledSheet.Part.new()
+			plain.sheet = sheets[i]
+			var size := sheets[i].length() if across else sheets[i].width()
+			plain.middle = axis * (line_at + size * (i - 0.5))
+			parts.append(plain)
+		return parts
+	var line := CutLine.line_at(part.sheet, a, b)
+	var halves := part.filled.cut(CutLine.runs_across(a, b), line, pinked)
+	for half in halves:
+		if not WavyEdge.has_room(half.sheet):
+			return parts
+		if half.filled != null and half.filled.cover != null:
+			if not WavyEdge.has_room(half.filled.cover):
+				return parts
+	return halves
+
+
+static func _has_cut_filling(part: FilledSheet.Part) -> bool:
+	return part.filled != null and part.filled.open_seam() == "cut"
+
+
 ## True when a cell of the cover reaches past the bench.
 func _off_bench(cells: Array[Rect2]) -> bool:
 	var bench := _place.bench.grow(1e-6)
@@ -182,16 +253,23 @@ func _off_bench(cells: Array[Rect2]) -> bool:
 
 
 ## True when the `cells` of `cover`, laid over `target`, lie over a third piece or a bundle.
-## Each cell is checked as a whole.
+## Each cell is checked as a whole. The pieces of a cut grid lie edge to edge, so the cover may
+## reach over the edge of the piece beside it by one cell.
 func _over_another(target: SheetMesh, cover: SheetMesh, cells: Array[Rect2]) -> bool:
 	for rect: Rect2 in bundle_areas.call():
 		for cell in cells:
 			if cell.intersects(rect):
 				return true
+	var half := Vector2(target.sheet.width(), target.sheet.length()) * 0.5
+	var near := Vector2(target.sheet.cell_width, target.sheet.cell_length) + Vector2.ONE * 1e-4
+	var allowed := Rect2(-half - near, (half + near) * 2.0)
 	for other in _place.pieces:
 		if other == target or other == cover:
 			continue
 		for cell in cells:
+			var over := Rect2(_local(target, cell.position), Vector2.ZERO)
+			if allowed.encloses(over.expand(_local(target, cell.end))):
+				continue
 			var a := _local(other, cell.position)
 			var local := Rect2(a, Vector2.ZERO).expand(_local(other, cell.end))
 			if (
