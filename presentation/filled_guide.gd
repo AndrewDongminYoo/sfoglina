@@ -34,7 +34,7 @@ static func line(
 			var bag_reason := free_sale.pack_filled_reason(piece.filled, product_name)
 			return PACK if bag_reason == "" else Copy.LINES[bag_reason]
 		"pack_uncovered":
-			return COVER if _has_cover_for(place) else NO_COVER
+			return COVER if _has_cover_for(place, piece) else NO_COVER
 		"pack_uncut":
 			return DIVIDE
 		"pack_open":
@@ -61,5 +61,11 @@ static func _in_work(place: CuttingPlace) -> SheetMesh:
 	return found
 
 
-static func _has_cover_for(place: CuttingPlace) -> bool:
-	return place.pieces.any(func(piece: SheetMesh) -> bool: return piece.filled == null)
+static func _has_cover_for(place: CuttingPlace, target: SheetMesh) -> bool:
+	var filled := target.filled as FilledSheet
+	if filled == null:
+		return false
+	for piece in place.pieces:
+		if piece != target and piece.filled == null and filled.cover_reason(piece.sheet) == "":
+			return true
+	return false

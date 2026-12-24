@@ -390,7 +390,8 @@ func _join_round(dollop: Dollop, middle: Vector2) -> void:
 		var way := Dollop.direction(place)
 		var along := from.dot(way)
 		var reach := sqrt(along * along + STAMP_RADIUS ** 2 - from.length_squared()) - along
-		dollop.edges[place] = _joined_at(dollop.at + way * reach)
+		var rim := dollop.at + way * reach
+		dollop.edges[place] = _joined_at(rim) if has_point(rim) else Edge.JOINED
 
 
 ## Volume of both layers under the stamp. Whole cells are too coarse for a round piece, so
@@ -525,8 +526,7 @@ static func _split(
 			kept.reverse()
 		return kept
 	if not across:
-		pieces[0].cell_width = (half + from) / pieces[0].width_cells
-		pieces[1].cell_width = (half - from) / pieces[1].width_cells
+		_align_along_cut(sheet, pieces, half + from, half - from)
 	var axis := Vector2(0.0, 1.0) if across else Vector2(1.0, 0.0)
 	var on_line := middle * (Vector2.ONE - axis) + axis * line
 	var sizes := [
@@ -537,6 +537,40 @@ static func _split(
 		Layer.new(pieces[0], on_line - axis * sizes[0] * 0.5),
 		Layer.new(pieces[1], on_line + axis * sizes[1] * 0.5),
 	]
+
+
+## Match both sides of an along-cut to the actual cut line while preserving the volume on each
+## side of the cut, even when the cut falls inside a column of nonuniform thickness.
+static func _align_along_cut(
+	sheet: SheetModel, pieces: Array[SheetModel], left_width: float, right_width: float
+) -> void:
+	var cell_area := sheet.cell_width * sheet.cell_length
+	var split := left_width / sheet.cell_width
+	var cut_col := clampi(floori(split), 0, sheet.width_cells - 1)
+	var frac := clampf(split - cut_col, 0.0, 1.0)
+	var targets := [0.0, 0.0]
+	for row in sheet.length_cells:
+		for col in sheet.width_cells:
+			var i := sheet.index(row, col)
+			if sheet.present[i] == 0:
+				continue
+			var v := sheet.thickness[i] * cell_area
+			if col < cut_col:
+				targets[0] += v
+			elif col > cut_col:
+				targets[1] += v
+			else:
+				targets[0] += v * frac
+				targets[1] += v * (1.0 - frac)
+	var widths := [left_width, right_width]
+	for side in 2:
+		pieces[side].cell_width = widths[side] / pieces[side].width_cells
+		var actual := pieces[side].volume()
+		if actual > 0.0 and targets[side] > 0.0:
+			var scale: float = targets[side] / actual
+			for i in pieces[side].thickness.size():
+				if pieces[side].present[i] == 1:
+					pieces[side].thickness[i] *= scale
 
 
 ## Join the straight edge that lies `distance` before `dollop`, where the dollop meets it

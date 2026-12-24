@@ -521,6 +521,8 @@ class FreeSale:
 		if delivered or pack_filled_reason(layers, product_name) != "":
 			return false
 		packed_filled = true
+		if layers is FilledSheet and (layers.lower.wavy.has(1) or layers.cover.wavy.has(1)):
+			packed_wavy = true
 		_bag_can_be_named = false
 		_packed_count += 1
 		packed_grams += layers.grams()

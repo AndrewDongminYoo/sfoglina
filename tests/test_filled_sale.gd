@@ -412,6 +412,10 @@ func _guide_follows_the_work(tree: SceneTree) -> void:
 	_click(scene, LOWER_AT + Vector2(0.0, 0.035))
 	scene._place_sheet()
 	expect(scene._guide.text == FilledGuide.NO_COVER, "filling with no other sheet")
+	var strip := _lay(scene, _sheet(2, 30), COVER_AT)
+	expect(scene._guide.text == FilledGuide.NO_COVER, "too narrow strip does not count as cover")
+	place.pieces.erase(strip)
+	strip.queue_free()
 	_lay(scene, _sheet(16, 30), COVER_AT)
 	expect(scene._guide.text == FilledGuide.COVER, "filling with one")
 	_take(scene, NO_TOOL)
@@ -455,6 +459,32 @@ func _filled_quality_and_hole_wall_guards() -> void:
 	var limit := half.length() * 0.5 + DoughCutout.DEPTH + 1e-4
 	for v in vertices:
 		expect(v.z <= limit, "no hole wall floats past the cut edge: %.4f" % v.z)
+	# Nonuniform off-grid cover keeps total volume across an along-cut.
+	var base_sheet := _sheet(16, 20)
+	var cover_sheet := _sheet(17, 20)
+	for row in cover_sheet.length_cells:
+		for col in cover_sheet.width_cells:
+			var idx := cover_sheet.index(row, col)
+			cover_sheet.thickness[idx] = 0.0007 if col < 8 else 0.0009
+	var off_grid := FilledSheet.new(base_sheet)
+	expect(off_grid.add_dollop(Vector2(-0.015, 0.0)), "fixture puts dollop left of cut")
+	expect(off_grid.lay_cover(cover_sheet), "fixture covers with 17-column sheet")
+	var cover_vol_before := cover_sheet.volume()
+	var split := off_grid.cut(false, 0.025)
+	expect(split.size() == 2, "off-grid along cut splits both layers")
+	var cover_vol_after := split[0].filled.cover.volume() + split[1].filled.cover.volume()
+	expect(
+		absf(cover_vol_after - cover_vol_before) < 1e-10,
+		"off-grid along cut preserves nonuniform cover volume"
+	)
+	# Pinking-wheel filled square sets packed_wavy; round stamp does not.
+	var wavy_sale := SaleModel.FreeSale.new()
+	var round_piece := _covered(16, 16, [Vector2.ZERO]).stamp(Vector2.ZERO)
+	expect(wavy_sale.pack_filled(round_piece) and not wavy_sale.packed_wavy, "stamp teeth not wavy")
+	var wavy_square := _square(_covered(16, 20, [Vector2.ZERO]))
+	wavy_square.lower.wavy[0] = 1
+	wavy_square.cover.wavy[0] = 1
+	expect(wavy_sale.pack_filled(wavy_square) and wavy_sale.packed_wavy, "pinked square sets wavy")
 
 
 func _cut_uncovered_keeps_copy(tree: SceneTree) -> void:
