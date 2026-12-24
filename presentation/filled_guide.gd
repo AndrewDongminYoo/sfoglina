@@ -16,19 +16,23 @@ const DELIVER := "봉투가 찼어요. 손님에게 건네 주세요."
 
 ## The line for the bench, or "" when no work on filled pasta is going on.
 static func line(
-	place: CuttingPlace, tool: CuttingPlace.Tool, free_sale: SaleModel.FreeSale
+	place: CuttingPlace,
+	tool: CuttingPlace.Tool,
+	free_sale: SaleModel.FreeSale,
+	product_name: String = ""
 ) -> String:
 	if free_sale.delivered:
 		return ""
-	if free_sale.packed_filled and free_sale.can_deliver():
-		return DELIVER
+	if free_sale.packed_filled and free_sale.packed_grams >= SaleModel.FreeSale.MINIMUM_GRAMS:
+		return DELIVER if free_sale.can_deliver(product_name) else Copy.LINES["pack_named"]
 	var piece := _in_work(place)
 	if piece == null:
 		return START if tool in FillingBench.TOOLS else ""
 	var reason := piece.filled.pack_reason()
 	match reason:
 		"":
-			return PACK
+			var bag_reason := free_sale.pack_filled_reason(piece.filled, product_name)
+			return PACK if bag_reason == "" else Copy.LINES[bag_reason]
 		"pack_uncovered":
 			return COVER if _has_cover_for(place) else NO_COVER
 		"pack_uncut":

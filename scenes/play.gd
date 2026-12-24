@@ -914,7 +914,9 @@ func _refresh_guide() -> void:
 	if _is_free_sale():
 		_guide_button.hide()
 		_guide.text = (
-			FilledGuide.line(_cutting, _tool_in_hand(), _free_sale) if not _extruder_view else ""
+			FilledGuide.line(_cutting, _tool_in_hand(), _free_sale, _product_name.text)
+			if not _extruder_view
+			else ""
 		)
 		_guide.visible = _guide.text != ""
 		return

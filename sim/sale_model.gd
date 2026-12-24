@@ -180,14 +180,23 @@ static func footprint(sheet: SheetModel) -> Rect2i:
 	return Rect2i(low, high - low + Vector2i.ONE)
 
 
-static func _quality_reason(sheet: SheetModel) -> String:
+static func _quality_reason(
+	sheet: SheetModel, layers: DoughLayers = null, at := Vector2.ZERO
+) -> String:
 	if sheet == null or sheet.present.is_empty() or not sheet.present.has(1):
 		return "empty"
 	if sheet.folded:
 		return "layers"
+	var corner := at - Vector2(sheet.width(), sheet.length()) * 0.5
+	var size := Vector2(sheet.cell_width, sheet.cell_length)
 	for i in sheet.present.size():
 		if sheet.present[i] == 0:
 			continue
+		if layers != null:
+			var col := i % sheet.width_cells
+			var row := i / sheet.width_cells
+			if not layers.dough_in_rect(Rect2(corner + Vector2(col, row) * size, size)):
+				continue
 		if not is_finite(sheet.thickness[i]) or sheet.thickness[i] <= 0.0:
 			return "thickness"
 		if not is_finite(sheet.kneading[i]) or sheet.kneading[i] < 1.0:
@@ -499,7 +508,14 @@ class FreeSale:
 			return "pack_named"
 		if _packed_count > 0 and not packed_filled:
 			return "pack_mixed"
-		return layers.pack_reason()
+		var reason := layers.pack_reason()
+		if reason == "":
+			var quality := SaleModel._quality_reason(layers.lower, layers, layers.lower_at)
+			if quality == "":
+				quality = SaleModel._quality_reason(layers.cover, layers, layers.cover_at)
+			if quality != "":
+				reason = "pack_" + quality
+		return reason
 
 	func pack_filled(layers: DoughLayers, product_name: String = "") -> bool:
 		if delivered or pack_filled_reason(layers, product_name) != "":

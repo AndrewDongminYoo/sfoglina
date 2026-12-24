@@ -101,6 +101,8 @@ static func cut(arrays: Array, centers: PackedVector2Array) -> Array:
 
 
 ## Add the wall of the hole at `center` to the mesh of `sheet`, in the frame of its grid.
+## Segments whose midpoint lies outside the dough of `sheet` (after a cut through the hole)
+## are skipped so no wall floats past the piece.
 static func add_hole_wall(out: Array, sheet: SheetModel, center: Vector2) -> void:
 	var points := outline(center)
 	var low := PackedFloat32Array()
@@ -110,7 +112,21 @@ static func add_hole_wall(out: Array, sheet: SheetModel, center: Vector2) -> voi
 	for point in points:
 		high.append(thickness_at(sheet, point))
 		uvs.append(uv_at(sheet, point))
-	add_wall(out, points, low, high, uvs, true)
+	for k in points.size():
+		var n := (k + 1) % points.size()
+		var middle := (points[k] + points[n]) * 0.5
+		if DoughLayers.cell_at(sheet, Vector2.ZERO, middle) < 0:
+			continue
+		var along := points[n] - points[k]
+		var normal := Vector3(-along.y, 0.0, along.x).normalized()
+		var a := Vector3(points[k].x, low[k], points[k].y)
+		var b := Vector3(points[n].x, low[n], points[n].y)
+		var c := Vector3(points[n].x, high[n], points[n].y)
+		var d := Vector3(points[k].x, high[k], points[k].y)
+		for corner: Array in [
+			[a, k, 0.0], [c, n, 1.0], [b, n, 0.0], [a, k, 0.0], [d, k, 1.0], [c, n, 1.0]
+		]:
+			add_point(out, corner[0], normal, uvs[corner[1]], corner[2])
 
 
 ## Thickness of the dough at `point` from the middle of the grid; that of the thickest cell

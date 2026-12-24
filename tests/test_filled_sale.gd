@@ -27,6 +27,7 @@ func run(tree: SceneTree) -> void:
 	await _wheels_cut_both_layers(tree)
 	await _guide_follows_the_work(tree)
 	await _cut_uncovered_keeps_copy(tree)
+	_filled_quality_and_hole_wall_guards()
 	await _guide_fits(tree)
 
 
@@ -215,6 +216,10 @@ func _copy(sheet: SheetModel) -> SheetModel:
 func _roll_out(scene: Play) -> void:
 	scene._set_view(false, false)
 	expect(Actions.finish_pass(scene) and scene._letter_fold(), "fixture kneads the lump")
+	expect(
+		Actions.feed_again(scene) and Actions.finish_pass(scene) and scene._letter_fold(),
+		"fixture kneads it smooth"
+	)
 	for dial in 8:
 		expect(Actions.feed_again(scene), "fixture feeds the sheet")
 		scene._roller.turn_dial(dial - scene._roller.dial)
@@ -335,7 +340,10 @@ func _stamp_without_pressing(tree: SceneTree) -> void:
 	expect(_says(scene, "stamped"), "a sound piece with no press: %s" % scene._result.text)
 	expect(scene._selection.text.contains("통통함"), "the panel says that air is left")
 	scene._put_down_tools()
-	expect(scene._pack_selected() and _says(scene, "packed"), "the pack button takes it")
+	expect(
+		scene._pack_selected() and _says(scene, "packed"),
+		"the pack button takes it: %s" % scene._result.text
+	)
 	expect(scene._free_sale.packed_filled, "into a bag of filled pasta")
 	_lay(scene, _sheet(16, 16), COVER_AT)
 	_take(scene, FILLING)
@@ -423,8 +431,30 @@ func _guide_follows_the_work(tree: SceneTree) -> void:
 			break
 	scene._refresh_sale()
 	expect(scene._guide.text == FilledGuide.DELIVER, "a full bag: hand it over")
+	scene._product_name.text = "속면"
+	scene._refresh_sale()
+	expect(scene._guide.text == FilledCopy.LINES["pack_named"], "named full bag warns")
+	scene._product_name.text = ""
+	scene._refresh_sale()
 	expect(scene._deliver() and not scene._guide.visible, "and nothing after the sale")
 	await _close(scene, tree)
+
+
+func _filled_quality_and_hole_wall_guards() -> void:
+	var sale := SaleModel.FreeSale.new()
+	var unmixed := _covered(16, 16, [Vector2.ZERO])
+	unmixed.cover.kneading.fill(0.5)
+	var piece := unmixed.stamp(Vector2.ZERO)
+	expect(sale.pack_filled_reason(piece) == "pack_mixing", "unmixed cover is refused")
+	expect(not sale.pack_filled(piece), "unmixed cover cannot pack")
+	var half := _sheet(16, 12)
+	var wall := DoughCutout.empty_arrays()
+	DoughCutout.add_hole_wall(wall, half, Vector2(0.0, half.length() * 0.5))
+	var vertices: PackedVector3Array = wall[Mesh.ARRAY_VERTEX]
+	expect(not vertices.is_empty(), "clipped hole wall keeps vertices inside the sheet")
+	var limit := half.length() * 0.5 + DoughCutout.DEPTH + 1e-4
+	for v in vertices:
+		expect(v.z <= limit, "no hole wall floats past the cut edge: %.4f" % v.z)
 
 
 func _cut_uncovered_keeps_copy(tree: SceneTree) -> void:
